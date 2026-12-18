@@ -105,15 +105,14 @@ class CategoryRepository extends AbstractRepository
     }
 
     /**
-     * Bulk load category URL slugs for every active language, to build each
-     * language's product URL without the Link class loading the product.
+     * Load shop-scoped category names and slugs for product and category links.
      *
      * @param array $categoryIds Array of category IDs
      * @param int $idShop Shop ID
      *
-     * @return array Nested: [id_category => [id_lang => link_rewrite]]
+     * @return array Nested: [id_category => [id_lang => row]]
      */
-    public function findLinkRewritesByIdsAllLanguages(array $categoryIds, $idShop)
+    public function findLangFieldsByIdsAllLanguages(array $categoryIds, $idShop)
     {
         if (empty($categoryIds)) {
             return [];
@@ -122,6 +121,7 @@ class CategoryRepository extends AbstractRepository
         $sql = 'SELECT
                     cl.id_category,
                     cl.id_lang,
+                    cl.name,
                     cl.link_rewrite
                 FROM ' . $this->getPrefix() . 'category_lang cl
                 INNER JOIN ' . $this->getPrefix() . 'lang l
@@ -136,12 +136,12 @@ class CategoryRepository extends AbstractRepository
             return [];
         }
 
-        $rewrites = [];
+        $fields = [];
         foreach ($results as $row) {
-            $rewrites[(int) $row['id_category']][(int) $row['id_lang']] = $row['link_rewrite'];
+            $fields[(int) $row['id_category']][(int) $row['id_lang']] = $row;
         }
 
-        return $rewrites;
+        return $fields;
     }
 
     /**

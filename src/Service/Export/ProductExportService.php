@@ -77,7 +77,7 @@ class ProductExportService
 
     // Per-language data for translationsByLocale (indexed for O(1) lookup)
     private $productLangFields = [];
-    private $categoryLinkRewrites = [];
+    private $categoryLangFields = [];
     private $combinationAttributesByLanguage = [];
     private $productOptionsByLanguage = [];
 
@@ -140,7 +140,7 @@ class ProductExportService
         $this->productShopsData = [];
         $this->outOfStockByShop = [];
         $this->productLangFields = [];
-        $this->categoryLinkRewrites = [];
+        $this->categoryLangFields = [];
         $this->combinationAttributesByLanguage = [];
         $this->productOptionsByLanguage = [];
         // $activeLanguages is intentionally NOT cleared — it is shop-wide and reused across batches
@@ -437,10 +437,6 @@ class ProductExportService
             $this->isMultistore ? null : $idShop
         );
         Logger::log('[AskDialog] bulkLoadData: [1b] Product names by language loaded: ' . count($this->productLangFields), 1);
-        $this->categoryLinkRewrites = $this->categoryRepository->findLinkRewritesByIdsAllLanguages(
-            array_unique(array_column($this->productsData, 'id_category_default')),
-            $idShop
-        );
 
         // 2. Load combinations
         $this->combinationsData = $this->combinationRepository->findByProductIds($productIds);
@@ -496,8 +492,18 @@ class ProductExportService
         }
         $categoryIds = array_unique($categoryIds);
 
+        // Product URLs need the default category even when it is absent from category_product.
+        $this->categoryLangFields = $this->categoryRepository->findLangFieldsByIdsAllLanguages(
+            array_unique(array_merge($categoryIds, array_column($this->productsData, 'id_category_default'))),
+            $idShop
+        );
+
         if (!empty($categoryIds)) {
             $this->categoriesData = $this->categoryRepository->findByIds($categoryIds, $idLang, $idShop);
+            $link = new \Link();
+            foreach ($this->categoriesData as $id => $category) {
+                $this->categoriesData[$id]['links'] = $this->categoryLinks($link, $category, (int) $idLang, (int) $idShop);
+            }
             Logger::log('[AskDialog] bulkLoadData: Categories details loaded: ' . count($this->categoriesData), 1);
         }
 
@@ -525,6 +531,44 @@ class ProductExportService
         }
 
         Logger::log('[AskDialog] bulkLoadData: COMPLETED', 1);
+    }
+
+    /** Resolve links once per category and served language in the exporting shop. */
+    private function categoryLinks($link, array $category, $defaultLang, $idShop)
+    {
+        $id = (int) $category['id_category'];
+        $handle = (string) $category['link_rewrite'];
+        $links = [
+            'handle' => $handle,
+            'url' => $link->getCategoryLink($id, $handle, $defaultLang, null, $idShop),
+        ];
+        // The catalogue groups regional locales by language. Keep the exporting locale for its own language.
+        $primary = strtolower(strtok($this->activeLanguages[$defaultLang] ?? '', '-_'));
+        $translations = [];
+        foreach ($this->servedLanguageIds($idShop) as $idLang) {
+            if ($idLang === $defaultLang || !isset($this->activeLanguages[$idLang], $this->categoryLangFields[$id][$idLang])) {
+                continue;
+            }
+            $locale = $this->activeLanguages[$idLang];
+            if ($locale === '' || strtolower(strtok($locale, '-_')) === $primary) {
+                continue;
+            }
+            $fields = $this->categoryLangFields[$id][$idLang];
+            $slug = (string) $fields['link_rewrite'];
+            if ($slug === '') {
+                continue;
+            }
+            $translations[$locale] = [
+                ['key' => 'title', 'value' => (string) $fields['name']],
+                ['key' => 'handle', 'value' => $slug],
+                ['key' => 'url', 'value' => $link->getCategoryLink($id, $slug, $idLang, null, $idShop)],
+            ];
+        }
+        if (!empty($translations)) {
+            $links['translationsByLocale'] = $translations;
+        }
+
+        return $links;
     }
 
     /**
@@ -740,7 +784,7 @@ class ProductExportService
                         'id' => (int) $categoryId,
                         'title' => $category['name'],
                         'description' => $description,
-                    ];
+                    ] + $category['links'];
                 }
             }
         }
@@ -1636,8 +1680,8 @@ class ProductExportService
         $linkRewrite = isset($this->productLangFields[$productId][$idLang]['link_rewrite'])
             ? $this->productLangFields[$productId][$idLang]['link_rewrite']
             : $productData['link_rewrite'];
-        $categoryLinkRewrite = isset($this->categoryLinkRewrites[$categoryId][$idLang])
-            ? $this->categoryLinkRewrites[$categoryId][$idLang]
+        $categoryLinkRewrite = isset($this->categoryLangFields[$categoryId][$idLang]['link_rewrite'])
+            ? $this->categoryLangFields[$categoryId][$idLang]['link_rewrite']
             : null;
 
         return $linkObj->getProductLink(
