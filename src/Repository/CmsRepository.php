@@ -33,22 +33,28 @@ if (!defined('_PS_VERSION_')) {
 class CmsRepository extends AbstractRepository
 {
     /**
-     * Get the active CMS pages for a specific language
+     * Get the active CMS pages of a shop for a specific language
      *
      * A page the merchant disabled is left out: Dialog keeps only the pages of the last export.
      *
      * @param int $idLang Language ID
+     * @param int $idShop Shop ID
      *
-     * @return array Array of CMS pages with meta_title and content
+     * @return array Array of CMS pages with id_cms, link_rewrite, meta_title and content
      */
-    public function findByLanguage($idLang)
+    public function findByLanguage($idLang, $idShop)
     {
         $sql = 'SELECT
+                    c.id_cms,
+                    cl.link_rewrite,
                     cl.meta_title,
                     cl.content
                 FROM ' . $this->getPrefix() . 'cms_lang cl
                 INNER JOIN ' . $this->getPrefix() . 'cms c ON c.id_cms = cl.id_cms
+                INNER JOIN ' . $this->getPrefix() . 'cms_shop cs ON cs.id_cms = c.id_cms
+                    AND cs.id_shop = cl.id_shop
                 WHERE cl.id_lang = ' . (int) $idLang . '
+                    AND cl.id_shop = ' . (int) $idShop . '
                     AND c.active = 1';
 
         $results = $this->executeS($sql);
