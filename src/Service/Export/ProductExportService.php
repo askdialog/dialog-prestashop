@@ -498,6 +498,17 @@ class ProductExportService
 
         if (!empty($categoryIds)) {
             $this->categoriesData = $this->categoryRepository->findByIds($categoryIds, $idLang, $idShop);
+            // Resolve the shop's routes once per category in this batch, before entering any satellite shop.
+            $link = new \Link();
+            foreach ($this->categoriesData as $id => $category) {
+                $this->categoriesData[$id]['url'] = $link->getCategoryLink(
+                    (int) $id,
+                    $category['link_rewrite'],
+                    (int) $idLang,
+                    null,
+                    (int) $idShop
+                );
+            }
             Logger::log('[AskDialog] bulkLoadData: Categories details loaded: ' . count($this->categoriesData), 1);
         }
 
@@ -739,6 +750,7 @@ class ProductExportService
                     $categories[] = [
                         'id' => (int) $categoryId,
                         'title' => $category['name'],
+                        'url' => $category['url'],
                         'description' => $description,
                     ];
                 }
