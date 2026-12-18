@@ -57,15 +57,16 @@ class DataGenerator
      * Generates CMS pages data and saves to JSON file
      *
      * @param int|null $idLang Language ID (default: shop default language)
+     * @param int|null $idShop Shop ID (default: context shop)
      *
      * @return string Path to generated JSON file
      */
-    public function generateCMSData($idLang = null)
+    public function generateCMSData($idLang = null, $idShop = null)
     {
         Logger::log('[AskDialog] generateCMSData: START - idLang=' . ($idLang ?? 'default'), 1);
 
         try {
-            $result = $this->cmsExport->generateFile($idLang);
+            $result = $this->cmsExport->generateFile($idLang, $idShop);
             Logger::log('[AskDialog] generateCMSData: SUCCESS - file=' . $result, 1);
 
             return $result;

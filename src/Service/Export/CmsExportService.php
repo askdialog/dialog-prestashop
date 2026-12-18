@@ -46,25 +46,13 @@ class CmsExportService
      * Generates CMS pages data and saves to JSON file
      *
      * @param int|null $idLang Language ID (default: shop default language)
+     * @param int|null $idShop Shop ID (default: context shop)
      *
      * @return string Path to generated JSON file
      */
-    public function generateFile($idLang = null)
+    public function generateFile($idLang = null, $idShop = null)
     {
-        if ($idLang === null) {
-            $idLang = (int) \Configuration::get('PS_LANG_DEFAULT');
-        }
-
-        // Retrieve all CMS pages
-        $cmsPages = $this->cmsRepository->findByLanguage($idLang);
-
-        $cmsData = [];
-        foreach ($cmsPages as $page) {
-            $cmsData[] = [
-                'title' => $page['meta_title'],
-                'content' => $page['content'],
-            ];
-        }
+        $cmsData = $this->getData($idLang, $idShop);
 
         // Generate unique file path
         $tmpFile = PathHelper::generateTmpFilePath('cms');
@@ -80,25 +68,48 @@ class CmsExportService
      * Returns CMS pages data for API consumption (no file generation)
      *
      * @param int|null $idLang Language ID (default: shop default language)
+     * @param int|null $idShop Shop ID (default: context shop)
      *
      * @return array CMS pages data
      */
-    public function getData($idLang = null)
+    public function getData($idLang = null, $idShop = null)
     {
         if ($idLang === null) {
             $idLang = (int) \Configuration::get('PS_LANG_DEFAULT');
         }
+        if ($idShop === null) {
+            $idShop = (int) \Context::getContext()->shop->id;
+        }
 
-        $cmsPages = $this->cmsRepository->findByLanguage($idLang);
-
+        $link = new \Link();
         $cmsData = [];
-        foreach ($cmsPages as $page) {
+        foreach ($this->cmsRepository->findByLanguage($idLang, $idShop) as $page) {
             $cmsData[] = [
                 'title' => $page['meta_title'],
                 'content' => $page['content'],
+                // Dialog reads the id as a string: a number makes it refuse the page
+                'id' => (string) $page['id_cms'],
+                'urlPath' => self::urlPath(
+                    $link->getCMSLink((int) $page['id_cms'], $page['link_rewrite'], null, (int) $idLang, (int) $idShop)
+                ),
             ];
         }
 
         return $cmsData;
+    }
+
+    /**
+     * Path of a shop URL from the domain root, as Dialog joins it to the shop's domain
+     *
+     * Keeps the shop's folder, the language prefix and the query string, which carries
+     * the page when friendly URLs are off (`index.php?id_cms=4&controller=cms`).
+     *
+     * @param string $url Absolute URL built by \Link
+     *
+     * @return string
+     */
+    public static function urlPath($url)
+    {
+        return ltrim((string) preg_replace('#^[a-z][a-z0-9+.-]*://[^/?\#]*#i', '', $url), '/');
     }
 }

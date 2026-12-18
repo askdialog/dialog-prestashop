@@ -343,7 +343,7 @@ class AskDialogFeedModuleFrontController extends ModuleFrontController
         try {
             // Generate CMS pages
             Logger::log('[AskDialog] Feed::finalizeExport: Generating CMS data...', 1);
-            $cmsFile = $dataGenerator->generateCMSData($idLang);
+            $cmsFile = $dataGenerator->generateCMSData($idLang, $idShop);
 
             // Upload to S3
             Logger::log('[AskDialog] Feed::finalizeExport: Uploading to S3...', 1);
