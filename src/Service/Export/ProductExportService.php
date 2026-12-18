@@ -717,32 +717,12 @@ class ProductExportService
             $variants[] = $variant;
         }
 
-        // Simple products (no combinations) still need one variant to carry the
-        // price and per-market prices — like Shopify, where every product has a
-        // default variant. Without it the export sends an empty variants array,
-        // so ingestion has no price and its priceRange collapses to +/-Infinity.
         if (empty($variants)) {
-            $productStock = isset($this->productStockData[$product_id])
-                ? $this->productStockData[$product_id]
-                : null;
-            $defaultVariant = [
-                'id' => (int) $product_id,
-                'title' => $productData['name'],
-                'displayName' => $productData['name'],
-                'price' => $basePricing['price'],
-                'inventoryQuantity' => $productStock ? (int) $productStock['quantity'] : 0,
-                'inventoryPolicy' => $inventoryPolicy,
-                'selectedOptions' => [],
-            ];
+            $productItem['inventoryPolicy'] = $inventoryPolicy;
             if ($basePricing['prices'] !== null) {
-                $defaultVariant['prices'] = $basePricing['prices'];
+                $productItem['prices'] = $basePricing['prices'];
             }
-            if (!empty($basePricing['excludedMarkets'])) {
-                $defaultVariant['excludedMarkets'] = $basePricing['excludedMarkets'];
-            }
-            $variants[] = $defaultVariant;
         }
-
         $productItem['variants'] = $variants;
 
         // Use preloaded product images
@@ -834,6 +814,9 @@ class ProductExportService
             // retrieval turns them into a must_not filter, so it never surfaces
             // for a shopper of a shop where it is not for sale.
             $excludedMarkets = $this->shopMarketMap->excludedMarkets($this->activeShopIdsFor($product_id));
+            if (empty($variants) && !empty($basePricing['excludedMarkets'])) {
+                $excludedMarkets = array_values(array_unique(array_merge($excludedMarkets, $basePricing['excludedMarkets'])));
+            }
             if (!empty($excludedMarkets)) {
                 $productItem['excludedMarkets'] = $excludedMarkets;
             }
