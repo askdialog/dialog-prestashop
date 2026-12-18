@@ -682,7 +682,8 @@ class ProductExportService
                 ? $this->productStockData[$product_id]
                 : null;
             $defaultVariant = [
-                'id' => (int) $product_id,
+                // Real combination IDs are positive and can equal another product's ID.
+                'id' => -(int) $product_id,
                 'title' => $productData['name'],
                 'displayName' => $productData['name'],
                 'price' => $basePricing['price'],
