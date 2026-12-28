@@ -29,7 +29,8 @@ if (!defined('_PS_VERSION_')) {
 /**
  * Class ShopRepository
  *
- * Multistore topology reads: which active countries each shop is associated with.
+ * Multistore topology reads: which active countries, currencies and languages each shop
+ * is associated with.
  */
 class ShopRepository extends AbstractRepository
 {
@@ -59,6 +60,57 @@ class ShopRepository extends AbstractRepository
         $byShop = [];
         foreach ($results as $row) {
             $byShop[(int) $row['id_shop']][] = \Tools::strtoupper($row['iso_code']);
+        }
+
+        return $byShop;
+    }
+
+    /**
+     * Active countries associated with each shop, overlaps kept. Unlike
+     * getActiveCountryIsoByShop(), a failed query throws: the caller must not take
+     * it for shops that serve no country.
+     *
+     * @return array<int, string[]> id_shop => ISO codes
+     */
+    public function findCountryIsoByShop(): array
+    {
+        return $this->findIsoByShop('country', 'e.active = 1');
+    }
+
+    /**
+     * @return array<int, string[]> id_shop => ISO codes
+     */
+    public function findCurrencyIsoByShop(): array
+    {
+        return $this->findIsoByShop('currency', 'e.active = 1 AND e.deleted = 0');
+    }
+
+    /**
+     * @return array<int, string[]> id_shop => ISO codes
+     */
+    public function findLanguageIsoByShop(): array
+    {
+        return $this->findIsoByShop('lang', 'e.active = 1');
+    }
+
+    /**
+     * @param string $table entity table, associated with shops by `<table>_shop`
+     * @param string $where condition on the entity, aliased `e`
+     *
+     * @return array<int, string[]>
+     */
+    private function findIsoByShop(string $table, string $where): array
+    {
+        $rows = $this->selectRows('SELECT es.id_shop, e.iso_code
+                FROM ' . $this->getPrefix() . $table . '_shop es
+                INNER JOIN ' . $this->getPrefix() . $table . ' e
+                    ON e.id_' . $table . ' = es.id_' . $table . '
+                WHERE ' . $where . '
+                ORDER BY es.id_shop, e.iso_code');
+
+        $byShop = [];
+        foreach ($rows as $row) {
+            $byShop[(int) $row['id_shop']][] = $row['iso_code'];
         }
 
         return $byShop;

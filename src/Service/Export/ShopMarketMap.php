@@ -228,7 +228,7 @@ class ShopMarketMap
                 'idShop' => $idShop,
                 'name' => isset($shop['name']) ? $shop['name'] : ('Shop ' . $idShop),
                 'currency' => $this->resolveCurrencyIso($idShop),
-                'defaultCountry' => $this->resolveDefaultCountryIso($idShop),
+                'defaultCountry' => self::defaultCountryIso($idShop),
                 'servedCountries' => isset($countriesByShop[$idShop]) ? $countriesByShop[$idShop] : [],
                 'ownedCountries' => [],
             ];
@@ -316,7 +316,7 @@ class ShopMarketMap
      *
      * @return string|null
      */
-    private function resolveDefaultCountryIso($idShop)
+    public static function defaultCountryIso($idShop)
     {
         $idCountry = (int) self::shopConfiguration('PS_COUNTRY_DEFAULT', $idShop);
         if ($idCountry <= 0) {

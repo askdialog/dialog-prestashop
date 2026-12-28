@@ -99,6 +99,39 @@ Response:
 }
 ```
 
+### Shops API Endpoint
+
+#### Get Shop Configuration
+
+Returns the shops of the install as PrestaShop configures them: every shop of a multistore install, inactive ones included, or the single shop it serves when multistore is off.
+
+```bash
+GET /module/askdialog/shops
+Authorization: Token YOUR_PRIVATE_API_KEY
+```
+
+Response:
+```json
+{
+  "defaultShopId": 1,
+  "shops": [
+    {
+      "id_shop": 1,
+      "active": true,
+      "defaultCountry": "FR",
+      "countries": ["FR", "BE"],
+      "currency": "EUR",
+      "currencies": ["EUR"],
+      "defaultLanguage": "fr",
+      "languages": ["fr", "nl"],
+      "url": "https://shop.example/fr/"
+    }
+  ]
+}
+```
+
+A value the shop does not have is `null`, or an empty list. A country served by several shops is listed in each of them.
+
 ### Export Status API Endpoints
 
 Base URL: `https://your-shop.com/module/askdialog/exportstatus`
