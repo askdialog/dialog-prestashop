@@ -222,7 +222,7 @@ Response:
 
 Base URL: `https://your-shop.com/module/askdialog/cms`
 
-Returns the store's CMS pages by increasing ID, disabled ones included.
+Returns the CMS pages by increasing ID, disabled ones included. In a multistore install, the pages of every non-deleted shop are returned, whichever shop is called: `shopIds` lists a page's shops, and each translation names its own.
 
 ```bash
 GET /module/askdialog/cms?afterId=2&limit=100
@@ -258,7 +258,7 @@ Response:
 }
 ```
 
-`nextCursor` is the `afterId` of the next request, `null` on the last page.
+`nextCursor` is the `afterId` of the next request, `null` on the last page. `url` is absent from the translations of a disabled shop, which has no address.
 
 ## Development
 
