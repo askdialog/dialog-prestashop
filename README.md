@@ -218,6 +218,48 @@ Response:
 }
 ```
 
+### CMS Pages API Endpoint
+
+Base URL: `https://your-shop.com/module/askdialog/cms`
+
+Returns the store's CMS pages by increasing ID, disabled ones included.
+
+```bash
+GET /module/askdialog/cms?afterId=2&limit=100
+Authorization: Token YOUR_PRIVATE_API_KEY
+```
+
+Parameters:
+- `afterId` (optional): Return the pages after this ID (default: 0)
+- `limit` (optional): Number of pages (default: 100, max: 500)
+- `id` (optional): Return this page only, or 404
+
+Response:
+```json
+{
+  "items": [
+    {
+      "id_cms": 3,
+      "active": true,
+      "shopIds": [1],
+      "translations": [
+        {
+          "id_shop": 1,
+          "locale": "fr-FR",
+          "title": "Livraison",
+          "slug": "livraison",
+          "content": "<p>48 h</p>",
+          "url": "https://shop.example/livraison"
+        }
+      ]
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+`nextCursor` is the `afterId` of the next request, `null` on the last page.
+
 ## Development
 
 ### Composer dependencies
