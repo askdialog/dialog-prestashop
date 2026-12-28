@@ -58,10 +58,15 @@ class NativeProductJsonlWriter
      *
      * @return array{lastId: int, bytes: int, productsWritten: int, isComplete: bool}
      *
+     * @throws \InvalidArgumentException for a batch of no product, which would pass for an empty catalogue
      * @throws \RuntimeException when the file cannot be written, or is shorter than `$bytes`
      */
     public function write(string $path, array $shopIds, int $afterId, int $bytes, int $timeLimit, int $batchSize = self::DEFAULT_BATCH_SIZE): array
     {
+        if ($batchSize < 1) {
+            throw new \InvalidArgumentException('A batch holds at least one product, got ' . $batchSize);
+        }
+
         $deadline = microtime(true) + $timeLimit;
         $file = $this->openAt($path, $bytes);
         $written = 0;

@@ -39,7 +39,8 @@ use Dialog\AskDialog\Repository\TagRepository;
  * Reads products as native records: the one extraction path of the product bulk and of the
  * single product read, so both return the same record under the same shops.
  *
- * Every table is read once for the whole batch, never per product.
+ * Rows are read for the whole batch, never per product; the default categories' slugs and the
+ * stock take one query per shop.
  */
 class NativeProductReader
 {
@@ -52,8 +53,8 @@ class NativeProductReader
     private $tagRepository;
     private $languageRepository;
 
-    /** @var array<int, bool> id_shop => whether it has a domain */
-    private $addressByShop = [];
+    /** @var array<int, \Link|null> id_shop => its links, null for a shop without a domain */
+    private $linkByShop = [];
 
     public function __construct()
     {
@@ -140,7 +141,7 @@ class NativeProductReader
             yield (int) $id => $recordBuilder->build($product, [
                 'shops' => $shopRows[$id],
                 'categories' => $productCategories,
-                'translations' => $this->withProductUrls($link, $product, $shopRows[$id], $translations[$id] ?? [], $categorySlugs),
+                'translations' => $this->withProductUrls($product, $shopRows[$id], $translations[$id] ?? [], $categorySlugs),
                 'features' => $features[$id] ?? [],
                 'tags' => $tags[$id] ?? [],
                 'options' => $options[$id] ?? [],
@@ -199,7 +200,7 @@ class NativeProductReader
      * included, once per shop and language. Handed a Product already filled from the batch, it
      * finds them there.
      */
-    private function withProductUrls(\Link $link, array $product, array $shopRows, array $translations, array $categorySlugs): array
+    private function withProductUrls(array $product, array $shopRows, array $translations, array $categorySlugs): array
     {
         $defaultCategories = array_column($shopRows, 'id_category_default', 'id_shop');
 
@@ -213,11 +214,6 @@ class NativeProductReader
         foreach ($translations as $index => $translation) {
             $idShop = (int) $translation['id_shop'];
             $idLang = (int) $translation['id_lang'];
-            if (!$this->hasAddress($idShop)) {
-                $translations[$index]['url'] = null;
-                continue;
-            }
-
             $idCategory = (int) $defaultCategories[$idShop];
             $native->id_category_default = $idCategory;
             $native->category = $categorySlugs[$idShop][$idCategory][$idLang]['link_rewrite'] ?? null;
@@ -225,27 +221,42 @@ class NativeProductReader
             $native->meta_title = $translation['meta_title'] ?? null;
             $native->meta_keywords = $translation['meta_keywords'] ?? null;
 
-            $translations[$index]['url'] = $link->getProductLink(
-                $native,
-                $native->link_rewrite,
-                $native->category,
-                $native->ean13,
-                $idLang,
-                $idShop
-            );
+            $translations[$index]['url'] = $this->inShop($idShop, function (\Link $link) use ($native, $idLang, $idShop): string {
+                return $link->getProductLink(
+                    $native,
+                    $native->link_rewrite,
+                    $native->category,
+                    $native->ean13,
+                    $idLang,
+                    $idShop
+                );
+            });
         }
 
         return $translations;
     }
 
-    /** Without a domain, Link still answers, with an address missing its host */
-    private function hasAddress(int $idShop): bool
+    /**
+     * What `$build` answers under the shop's own SSL and friendly URL settings, which Link reads
+     * from the ambient shop; null for a shop without a domain, for which Link would answer an
+     * address missing its host
+     */
+    private function inShop(int $idShop, callable $build): ?string
     {
-        if (!isset($this->addressByShop[$idShop])) {
-            $this->addressByShop[$idShop] = (string) (new \Shop($idShop))->domain !== '';
-        }
+        $context = \Shop::getContext();
+        $idContext = $context === \Shop::CONTEXT_SHOP ? \Shop::getContextShopID() : \Shop::getContextShopGroupID();
+        \Shop::setContext(\Shop::CONTEXT_SHOP, $idShop);
 
-        return $this->addressByShop[$idShop];
+        try {
+            if (!array_key_exists($idShop, $this->linkByShop)) {
+                $hasDomain = (string) (new \Shop($idShop))->domain !== '';
+                $this->linkByShop[$idShop] = $hasDomain ? new \Link() : null;
+            }
+
+            return $this->linkByShop[$idShop] === null ? null : $build($this->linkByShop[$idShop]);
+        } finally {
+            \Shop::setContext($context, $idContext);
+        }
     }
 
     /** Adds to each image the address of its original file, which any slug opens */
