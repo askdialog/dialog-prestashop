@@ -27,6 +27,7 @@ if (!defined('_PS_VERSION_')) {
 }
 
 use Dialog\AskDialog\Repository\CategoryRepository;
+use Dialog\AskDialog\Repository\LanguageRepository;
 
 /**
  * Reads categories as PrestaShop stores them: every category linked to a shop in scope,
@@ -123,7 +124,7 @@ class NativeCategoryReader
     {
         $translation = [
             'id_shop' => (int) $row['id_shop'],
-            'locale' => $row['iso_code'],
+            'locale' => LanguageRepository::localeOf($row),
             'name' => $row['name'],
             'description' => $row['description'],
         ];

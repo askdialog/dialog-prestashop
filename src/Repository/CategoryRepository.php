@@ -245,6 +245,8 @@ class CategoryRepository extends AbstractRepository
                     cl.id_category,
                     cl.id_shop,
                     cl.id_lang,
+                    l.locale,
+                    l.language_code,
                     l.iso_code,
                     cl.name,
                     cl.description,

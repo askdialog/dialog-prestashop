@@ -125,7 +125,7 @@ Dialog (the ChatGPT plugin) hands a cart over in a signed link to `controllers/f
 - `?afterId=<id>&limit=<1-500, default 100>` returns `{items, nextCursor}` in increasing `id_category` order; `nextCursor` is the last id, or null on the last page. `?id=<id>` returns one record, built by the same `NativeCategoryReader` path, or 404. A query parameter and not a path segment: `/categories/5` would need a `moduleRoutes` hook on every installed module, and friendly URLs.
 - Scope: every shop not deleted when multistore is active, inactive ones included; the shop of the request otherwise. A category no shop in scope has is absent.
 - Root and inactive categories are returned: choosing collections is Dialog's job.
-- One translation per shop and active language it serves; `locale` is `lang.iso_code`. `additional_description` exists from PrestaShop 8 on. `url` is left out without a slug, and for a shop with no resolvable address (an inactive one): `Link` would build a URL without a host.
+- One translation per shop and active language it serves; `locale` is `lang.locale` as stored (`fr-FR`), with the historical export's fallback when it is empty (`LanguageRepository::localeOf`). `additional_description` exists from PrestaShop 8 on. `url` is left out without a slug, and for a shop with no resolvable address (an inactive one): `Link` would build a URL without a host.
 - `images` holds the original cover, if any: one per category, shared by the shops.
 
 ### API authentication
