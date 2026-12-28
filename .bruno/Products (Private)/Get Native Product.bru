@@ -1,0 +1,19 @@
+meta {
+  name: Get Native Product
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/module/askdialog/products
+  body: none
+  auth: none
+}
+
+params:query {
+  id: 1
+}
+
+headers {
+  X-Api-Key: {{api_key_private}}
+}

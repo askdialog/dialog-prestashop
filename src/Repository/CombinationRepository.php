@@ -236,4 +236,100 @@ class CombinationRepository extends AbstractRepository
 
         return array_column($results, 'id_product_attribute');
     }
+
+    /**
+     * Native combination rows, in id order. Every column is read, since `mpn` only exists from
+     * PrestaShop 1.7.7.
+     *
+     * @param int[] $productIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_product
+     */
+    public function findNativeByProductIds(array $productIds): array
+    {
+        return $this->groupBy($this->selectRows('SELECT pa.*
+                FROM ' . $this->getPrefix() . 'product_attribute pa
+                WHERE pa.id_product IN (' . $this->escapeIds($productIds) . ')
+                ORDER BY pa.id_product, pa.id_product_attribute'), 'id_product');
+    }
+
+    /**
+     * Shops each combination is associated with
+     *
+     * @param int[] $productIds
+     * @param int[] $shopIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_product_attribute
+     */
+    public function findShopRowsByProductIds(array $productIds, array $shopIds): array
+    {
+        return $this->groupBy($this->selectRows('SELECT pas.id_product_attribute, pas.id_shop
+                FROM ' . $this->getPrefix() . 'product_attribute pa
+                INNER JOIN ' . $this->getPrefix() . 'product_attribute_shop pas
+                    ON pas.id_product_attribute = pa.id_product_attribute
+                    AND pas.id_shop IN (' . $this->escapeIds($shopIds) . ')
+                WHERE pa.id_product IN (' . $this->escapeIds($productIds) . ')
+                ORDER BY pas.id_product_attribute, pas.id_shop'), 'id_product_attribute');
+    }
+
+    /**
+     * Attribute and group ids of each combination, in group order
+     *
+     * @param int[] $productIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_product_attribute
+     */
+    public function findAttributeIdsByProductIds(array $productIds): array
+    {
+        return $this->groupBy($this->selectRows('SELECT
+                    pac.id_product_attribute, a.id_attribute, a.id_attribute_group
+                FROM ' . $this->getPrefix() . 'product_attribute pa
+                INNER JOIN ' . $this->getPrefix() . 'product_attribute_combination pac
+                    ON pac.id_product_attribute = pa.id_product_attribute
+                INNER JOIN ' . $this->getPrefix() . 'attribute a
+                    ON a.id_attribute = pac.id_attribute
+                INNER JOIN ' . $this->getPrefix() . 'attribute_group ag
+                    ON ag.id_attribute_group = a.id_attribute_group
+                WHERE pa.id_product IN (' . $this->escapeIds($productIds) . ')
+                ORDER BY pac.id_product_attribute, ag.position, ag.id_attribute_group, a.position, a.id_attribute'), 'id_product_attribute');
+    }
+
+    /**
+     * Attribute groups and values the products' combinations use, one row per value and language.
+     * A value with no text in a language keeps its row, with null names.
+     *
+     * @param int[] $productIds
+     * @param int[] $languageIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_product
+     */
+    public function findOptionRowsByProductIds(array $productIds, array $languageIds): array
+    {
+        return $this->groupBy($this->selectRows('SELECT DISTINCT
+                    pa.id_product,
+                    ag.id_attribute_group,
+                    ag.position AS group_position,
+                    a.id_attribute,
+                    a.position AS attribute_position,
+                    l.id_lang,
+                    agl.public_name AS group_name,
+                    al.name AS attribute_name
+                FROM ' . $this->getPrefix() . 'product_attribute pa
+                INNER JOIN ' . $this->getPrefix() . 'product_attribute_combination pac
+                    ON pac.id_product_attribute = pa.id_product_attribute
+                INNER JOIN ' . $this->getPrefix() . 'attribute a
+                    ON a.id_attribute = pac.id_attribute
+                INNER JOIN ' . $this->getPrefix() . 'attribute_group ag
+                    ON ag.id_attribute_group = a.id_attribute_group
+                INNER JOIN ' . $this->getPrefix() . 'lang l
+                    ON l.id_lang IN (' . $this->escapeIds($languageIds) . ')
+                LEFT JOIN ' . $this->getPrefix() . 'attribute_group_lang agl
+                    ON agl.id_attribute_group = ag.id_attribute_group
+                    AND agl.id_lang = l.id_lang
+                LEFT JOIN ' . $this->getPrefix() . 'attribute_lang al
+                    ON al.id_attribute = a.id_attribute
+                    AND al.id_lang = l.id_lang
+                WHERE pa.id_product IN (' . $this->escapeIds($productIds) . ')
+                ORDER BY pa.id_product, ag.position, ag.id_attribute_group, a.position, a.id_attribute, l.id_lang'), 'id_product');
+    }
 }

@@ -119,8 +119,18 @@ Dialog (the ChatGPT plugin) hands a cart over in a signed link to `controllers/f
 - `handoff_ref` is base64url, stored `ascii_bin` to compare case-sensitively. Upgrade 1.7.0 drops and recreates the table: the unreleased DEC-3660 spike (#70) made one keyed on the cart alone. Crediting orders to a handoff is later work; the spike's `actionValidateOrder` stays retired.
 - Unit tests: `composer install` then `composer test` (PHPUnit, PHP 8.1+; dev-only, the module ships without vendor/).
 
+### Native product records (DAT-3534)
+`products?id=<id_product>` (`controllers/front/products.php`, private key) answers one product as a native record, 404 when no shop of the scope carries it. The product bulk writes the same record, one per line. Nothing calls the bulk yet: prices per context (DAT-3536) and the export run with its upload (DAT-3542) plug into it.
+
+- `NativeProductReader` is the only extraction path: each table is read once per batch, then `NativeProductRecordBuilder` (pure, unit tested) shapes the rows. `NativeProductJsonlWriter::write()` appends to a file and returns `lastId` and `bytes`; handing them back resumes, after cutting off the lines a dead call left past `bytes`.
+- The scope is every shop of a multistore install, inactive ones included, otherwise the shop of the request. Products keep their status (`active`, and per shop in `product_shop`): nothing is filtered, Dialog decides.
+- PrestaShop's names and values, no default: a missing value is null, an empty string stays empty, a product without combinations has `combinations: []` and carries `prices` itself. A product with no stock row has none in `stock_available`.
+- `locale` is `lang.locale` (`LanguageRepository::localeOf`, shared with the historical export). Translations cover the languages each shop serves; `url` is null for a shop without an address, as PrestaShop loads none for an inactive shop and `Link` would answer a URL with no host.
+- Attribute names live once in `options`; a combination's `attributes` hold ids. `stock_available` has one row per carrying shop: `id_shop_group` above 0 means the group's shops share that quantity, so it must not be summed. `allowOutOfStockOrders` resolves `out_of_stock` with that shop's configuration (`OutOfStockPolicy`).
+- `Link` loads the product for each value it is not given, an empty EAN-13 included: the reader hands it a `Product` filled from the batch.
+
 ### API authentication
-Front controllers called by Dialog run as AJAX from their constructor, so PrestaShop skips the storefront header and its `actionFrontControllerSetMedia` hook. `ApiKeyAuthTrait::requireApiKey()` reads the key from `X-Api-Key`, then `Authorization: Token <key>`, then the same in `$_SERVER` (`HTTP_X_API_KEY`, `HTTP_AUTHORIZATION`, `REDIRECT_HTTP_AUTHORIZATION`) for hosts that strip headers, and compares it in constant time: 401 when missing, 403 when wrong. `feed`, `exportstatus`, `logs` and `shoppers` take the private key; `api` takes the public key, which is printed in every storefront page and so never gates customer data.
+Front controllers called by Dialog run as AJAX from their constructor, so PrestaShop skips the storefront header and its `actionFrontControllerSetMedia` hook. `ApiKeyAuthTrait::requireApiKey()` reads the key from `X-Api-Key`, then `Authorization: Token <key>`, then the same in `$_SERVER` (`HTTP_X_API_KEY`, `HTTP_AUTHORIZATION`, `REDIRECT_HTTP_AUTHORIZATION`) for hosts that strip headers, and compares it in constant time: 401 when missing, 403 when wrong. `feed`, `exportstatus`, `logs`, `shoppers` and `products` take the private key; `api` takes the public key, which is printed in every storefront page and so never gates customer data.
 
 ## Refactoring History
 

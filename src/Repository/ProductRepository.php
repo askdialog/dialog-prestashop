@@ -256,4 +256,91 @@ class ProductRepository extends AbstractRepository
 
         return $fieldsByProduct;
     }
+
+    /**
+     * Products associated with one of the shops, whatever their status, in id order after a cursor
+     *
+     * @param int[] $shopIds
+     *
+     * @return int[]
+     */
+    public function findIdsAfter(array $shopIds, int $afterId, int $limit): array
+    {
+        if (empty($shopIds)) {
+            return [];
+        }
+
+        $rows = $this->selectRows('SELECT DISTINCT p.id_product
+                FROM ' . $this->getPrefix() . 'product p
+                INNER JOIN ' . $this->getPrefix() . 'product_shop ps
+                    ON ps.id_product = p.id_product
+                    AND ps.id_shop IN (' . $this->escapeIds($shopIds) . ')
+                WHERE p.id_product > ' . $afterId . '
+                ORDER BY p.id_product
+                LIMIT ' . $limit);
+
+        return array_map('intval', array_column($rows, 'id_product'));
+    }
+
+    /**
+     * Native product rows with their manufacturer's name, in id order. Every column is read, since
+     * `mpn` only exists from PrestaShop 1.7.7.
+     *
+     * @param int[] $productIds
+     *
+     * @return array<int, array<string, mixed>> Indexed by id_product
+     */
+    public function findNativeByIds(array $productIds): array
+    {
+        return $this->indexBy($this->selectRows('SELECT p.*, m.name AS manufacturer_name
+                FROM ' . $this->getPrefix() . 'product p
+                LEFT JOIN ' . $this->getPrefix() . 'manufacturer m
+                    ON m.id_manufacturer = p.id_manufacturer
+                WHERE p.id_product IN (' . $this->escapeIds($productIds) . ')
+                ORDER BY p.id_product'), 'id_product');
+    }
+
+    /**
+     * Shop associations of each product, with its status and default category in each shop
+     *
+     * @param int[] $productIds
+     * @param int[] $shopIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_product
+     */
+    public function findShopRowsByIds(array $productIds, array $shopIds): array
+    {
+        return $this->groupBy($this->selectRows('SELECT ps.id_product, ps.id_shop, ps.active, ps.id_category_default
+                FROM ' . $this->getPrefix() . 'product_shop ps
+                WHERE ps.id_product IN (' . $this->escapeIds($productIds) . ')
+                    AND ps.id_shop IN (' . $this->escapeIds($shopIds) . ')
+                ORDER BY ps.id_product, ps.id_shop'), 'id_product');
+    }
+
+    /**
+     * Texts of each product in every shop carrying it, in the languages that shop serves. Every
+     * column is read: a merchant's product route can use the meta fields, which vary by version.
+     *
+     * @param int[] $productIds
+     * @param int[] $shopIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_product
+     */
+    public function findTranslationsByIds(array $productIds, array $shopIds): array
+    {
+        return $this->groupBy($this->selectRows('SELECT pl.*
+                FROM ' . $this->getPrefix() . 'product_lang pl
+                INNER JOIN ' . $this->getPrefix() . 'product_shop ps
+                    ON ps.id_product = pl.id_product
+                    AND ps.id_shop = pl.id_shop
+                INNER JOIN ' . $this->getPrefix() . 'lang_shop ls
+                    ON ls.id_lang = pl.id_lang
+                    AND ls.id_shop = pl.id_shop
+                INNER JOIN ' . $this->getPrefix() . 'lang l
+                    ON l.id_lang = pl.id_lang
+                    AND l.active = 1
+                WHERE pl.id_product IN (' . $this->escapeIds($productIds) . ')
+                    AND pl.id_shop IN (' . $this->escapeIds($shopIds) . ')
+                ORDER BY pl.id_product, pl.id_shop, pl.id_lang'), 'id_product');
+    }
 }
