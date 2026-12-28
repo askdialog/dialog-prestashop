@@ -867,32 +867,12 @@ class ProductExportService
             $outOfStock = isset($this->outOfStockByShop[$idShop][$productId])
                 ? $this->outOfStockByShop[$idShop][$productId]
                 : 0;
-            if (!$this->shopTakesOrdersOutOfStock($outOfStock, $idShop)) {
+            if (!OutOfStockPolicy::allowsOrders($outOfStock, $idShop)) {
                 return 'DENY';
             }
         }
 
         return 'CONTINUE';
-    }
-
-    /**
-     * Product::isAvailableWhenOutOfStock with the given shop's configuration
-     * instead of the ambient one.
-     *
-     * @param int $outOfStock
-     * @param int $idShop
-     *
-     * @return bool
-     */
-    private function shopTakesOrdersOutOfStock($outOfStock, $idShop)
-    {
-        if (!ShopMarketMap::shopConfiguration('PS_STOCK_MANAGEMENT', $idShop)) {
-            return true;
-        }
-
-        return $outOfStock === 2
-            ? (bool) ShopMarketMap::shopConfiguration('PS_ORDER_OUT_OF_STOCK', $idShop)
-            : (bool) $outOfStock;
     }
 
     /**
@@ -1580,31 +1560,9 @@ class ProductExportService
 
         foreach ($this->languageRepository->findAll() as $lang) {
             if (!empty($lang['active'])) {
-                $this->activeLanguages[(int) $lang['id_lang']] = $this->resolveLocaleKey($lang);
+                $this->activeLanguages[(int) $lang['id_lang']] = LanguageRepository::localeOf($lang);
             }
         }
-    }
-
-    /**
-     * Resolve a usable locale key for a language. PrestaShop's `locale` can be
-     * empty for manually-added custom languages, so fall back to `language_code`
-     * then `iso_code` (always set) to avoid emitting translations under an empty
-     * key that never resolves at read time.
-     *
-     * @param array $lang Row from LanguageRepository::findAll()
-     *
-     * @return string
-     */
-    private function resolveLocaleKey($lang)
-    {
-        if (!empty($lang['locale'])) {
-            return $lang['locale'];
-        }
-        if (!empty($lang['language_code'])) {
-            return $lang['language_code'];
-        }
-
-        return $lang['iso_code'];
     }
 
     /**
