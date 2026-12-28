@@ -26,13 +26,14 @@ if (!defined('_PS_VERSION_')) {
     exit;
 }
 
+use Dialog\AskDialog\Repository\LanguageRepository;
 use Dialog\AskDialog\Repository\ShopRepository;
 use Dialog\AskDialog\Service\Export\ShopMarketMap;
 
 /**
  * The shops of the install as PrestaShop configures them, for Dialog to resolve its markets from
  *
- * A value the install does not have is null, never a fallback, and a country served by several
+ * A default PrestaShop resolves in no scope (shop, group, global) is null, never made up, and a country served by several
  * shops stays in each of them: choosing is Dialog's part.
  */
 class ShopConfigurationReader
@@ -59,16 +60,16 @@ class ShopConfigurationReader
         }
         ksort($shops);
 
-        $countries = $this->shopRepository->findCountryIsoByShop();
-        $currencies = $this->shopRepository->findCurrencyIsoByShop();
-        $languages = $this->shopRepository->findLanguageIsoByShop();
+        $countries = $this->shopRepository->findCountriesByShop();
+        $currencies = $this->shopRepository->findCurrenciesByShop();
+        $languages = $this->shopRepository->findLanguagesByShop();
 
         $configurations = [];
         foreach ($shops as $idShop => $shop) {
             $configurations[] = $this->toConfiguration(
                 $shop,
-                $countries[$idShop] ?? [],
-                $currencies[$idShop] ?? [],
+                array_column($countries[$idShop] ?? [], 'iso_code'),
+                array_column($currencies[$idShop] ?? [], 'iso_code'),
                 $languages[$idShop] ?? []
             );
         }
@@ -83,32 +84,33 @@ class ShopConfigurationReader
      * @param array<string, mixed> $shop a row of Shop::getShops()
      * @param string[] $countries
      * @param string[] $currencies
-     * @param string[] $languages
+     * @param array<int, array<string, mixed>> $languages `lang` rows
      *
      * @return array<string, mixed>
      */
     private function toConfiguration(array $shop, array $countries, array $currencies, array $languages): array
     {
         $idShop = (int) $shop['id_shop'];
-        $defaultLanguage = \Language::getIsoById((int) ShopMarketMap::shopConfiguration('PS_LANG_DEFAULT', $idShop)) ?: null;
+        $defaultLanguage = \Language::getLanguage((int) ShopMarketMap::shopConfiguration('PS_LANG_DEFAULT', $idShop)) ?: null;
         $ssl = ShopMarketMap::shopConfiguration('PS_SSL_ENABLED', $idShop)
             && ShopMarketMap::shopConfiguration('PS_SSL_ENABLED_EVERYWHERE', $idShop);
 
         return [
             'id_shop' => $idShop,
+            'name' => $shop['name'] ?: null,
             'active' => (bool) $shop['active'],
             'defaultCountry' => ShopMarketMap::defaultCountryIso($idShop),
             'countries' => $countries,
             'currency' => $this->defaultCurrencyIso($idShop),
             'currencies' => $currencies,
-            'defaultLanguage' => $defaultLanguage,
-            'languages' => $languages,
+            'defaultLanguage' => $defaultLanguage === null ? null : LanguageRepository::localeOf($defaultLanguage),
+            'languages' => array_map([LanguageRepository::class, 'localeOf'], $languages),
             'url' => ShopRootUrl::build(
                 $shop,
                 $ssl,
                 (bool) ShopMarketMap::shopConfiguration('PS_REWRITING_SETTINGS', $idShop),
-                $languages,
-                $defaultLanguage
+                array_column($languages, 'iso_code'),
+                $defaultLanguage['iso_code'] ?? null
             ),
         ];
     }

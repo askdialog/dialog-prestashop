@@ -117,20 +117,21 @@ Response:
   "shops": [
     {
       "id_shop": 1,
+      "name": "Shop France",
       "active": true,
       "defaultCountry": "FR",
       "countries": ["FR", "BE"],
       "currency": "EUR",
       "currencies": ["EUR"],
-      "defaultLanguage": "fr",
-      "languages": ["fr", "nl"],
+      "defaultLanguage": "fr-FR",
+      "languages": ["fr-FR", "nl-NL"],
       "url": "https://shop.example/fr/"
     }
   ]
 }
 ```
 
-A value the shop does not have is `null`, or an empty list. A country served by several shops is listed in each of them.
+A default comes from the shop, else its shop group, else the global configuration, and is `null` when none sets it. A shop without countries, currencies or languages has an empty list. A country served by several shops is listed in each of them.
 
 ### Export Status API Endpoints
 

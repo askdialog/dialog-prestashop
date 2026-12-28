@@ -70,49 +70,43 @@ class ShopRepository extends AbstractRepository
      * getActiveCountryIsoByShop(), a failed query throws: the caller must not take
      * it for shops that serve no country.
      *
-     * @return array<int, string[]> id_shop => ISO codes
+     * @return array<int, array<int, array{iso_code: string}>> keyed by id_shop
      */
-    public function findCountryIsoByShop(): array
+    public function findCountriesByShop(): array
     {
-        return $this->findIsoByShop('country', 'e.active = 1');
+        return $this->findAssociatedByShop('country', 'e.iso_code', 'e.active = 1');
     }
 
     /**
-     * @return array<int, string[]> id_shop => ISO codes
+     * @return array<int, array<int, array{iso_code: string}>> keyed by id_shop
      */
-    public function findCurrencyIsoByShop(): array
+    public function findCurrenciesByShop(): array
     {
-        return $this->findIsoByShop('currency', 'e.active = 1 AND e.deleted = 0');
+        return $this->findAssociatedByShop('currency', 'e.iso_code', 'e.active = 1 AND e.deleted = 0');
     }
 
     /**
-     * @return array<int, string[]> id_shop => ISO codes
+     * @return array<int, array<int, array{iso_code: string, language_code: string, locale: string}>> keyed by id_shop
      */
-    public function findLanguageIsoByShop(): array
+    public function findLanguagesByShop(): array
     {
-        return $this->findIsoByShop('lang', 'e.active = 1');
+        return $this->findAssociatedByShop('lang', 'e.iso_code, e.language_code, e.locale', 'e.active = 1');
     }
 
     /**
      * @param string $table entity table, associated with shops by `<table>_shop`
-     * @param string $where condition on the entity, aliased `e`
+     * @param string $columns columns of the entity, aliased `e`
+     * @param string $where condition on the entity
      *
-     * @return array<int, string[]>
+     * @return array<int, array<int, array<string, mixed>>>
      */
-    private function findIsoByShop(string $table, string $where): array
+    private function findAssociatedByShop(string $table, string $columns, string $where): array
     {
-        $rows = $this->selectRows('SELECT es.id_shop, e.iso_code
+        return $this->groupBy($this->selectRows('SELECT es.id_shop, ' . $columns . '
                 FROM ' . $this->getPrefix() . $table . '_shop es
                 INNER JOIN ' . $this->getPrefix() . $table . ' e
                     ON e.id_' . $table . ' = es.id_' . $table . '
                 WHERE ' . $where . '
-                ORDER BY es.id_shop, e.iso_code');
-
-        $byShop = [];
-        foreach ($rows as $row) {
-            $byShop[(int) $row['id_shop']][] = $row['iso_code'];
-        }
-
-        return $byShop;
+                ORDER BY es.id_shop, e.iso_code'), 'id_shop');
     }
 }

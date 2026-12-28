@@ -37,7 +37,7 @@ class ShopRootUrl
     /**
      * @param array<string, mixed> $shop `domain`, `domain_ssl` and `uri` of its main address, null without one
      * @param bool $friendlyUrls the only mode where the language is in the path
-     * @param string[] $languages ISO codes of the shop's active languages
+     * @param string[] $languages `lang.iso_code` of the shop's active languages: PrestaShop's paths use it, not the locale
      */
     public static function build(array $shop, bool $ssl, bool $friendlyUrls, array $languages, ?string $defaultLanguage): ?string
     {

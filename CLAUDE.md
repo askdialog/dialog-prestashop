@@ -124,7 +124,8 @@ Dialog (the ChatGPT plugin) hands a cart over in a signed link to `controllers/f
 
 - Multistore on: every non-deleted shop, inactive ones with `active: false`. Off: the context shop only, whatever `ps_shop` holds.
 - `countries` are the shop's `country_shop` rows whose country is active, overlaps kept: no ownership and no market choice, unlike `ShopMarketMap`. `currencies` and `languages` follow the same rule.
-- A missing default is `null`, never a fallback (`ShopMarketMap` falls back to EUR; this route does not). A default is returned as configured, even when the shop does not serve it. A failed query answers 500, never an empty list.
+- A default is resolved as PrestaShop does (shop, else its group, else global) and is `null` when no scope sets it: no invented value, where `ShopMarketMap` falls back to EUR. A default is returned as configured, even when the shop does not serve it. A failed query answers 500, never an empty list.
+- `defaultLanguage` and `languages` are `lang.locale` as stored (`fr-FR`), through `LanguageRepository::localeOf` as in the product export. The path of `url` keeps `iso_code`, as PrestaShop does.
 - `url` is the home page in the default language, on the shop's main address. `ShopRootUrl` builds it because `Link` reads the SSL and friendly URL settings of the request's shop and gives an inactive shop no domain.
 
 ### API authentication
