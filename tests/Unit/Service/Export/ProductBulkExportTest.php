@@ -61,6 +61,12 @@ class ProductBulkExportTest extends TestCase
     /** @var \Exception|null */
     private $formError;
 
+    /** @var bool */
+    private $hasTable = true;
+
+    /** @var bool false once the database closed a connection left idle */
+    private $isConnected = true;
+
     /** @var bool whether another attempt comes while the form is requested */
     private $isReplacedAtForm = false;
 
@@ -147,7 +153,7 @@ class ProductBulkExportTest extends TestCase
         } while ($answer['status'] === 'interrupted' && count($statuses) < 20);
 
         $this->assertSame('failed', $answer['status']);
-        $this->assertSame('Product 30 is broken', $answer['message']);
+        $this->assertSame('The products after 29 could not be written, see the logs of the module', $answer['message']);
         $this->assertSame([30], end($this->batches));
         $this->assertLessThan(10, count($statuses));
         $this->assertSame([], $this->uploads);
@@ -203,6 +209,45 @@ class ProductBulkExportTest extends TestCase
 
         $this->assertSame('failed', $this->post('a1')['status']);
         $this->assertCount(1, $this->uploads);
+    }
+
+    public function testStopsWritingAsSoonAsTheFileIsOverWhatDialogAccepts()
+    {
+        $this->catalogue = range(1, 60);
+        $lock = FileLock::acquire(PathHelper::getTmpDir() . '.products_shop_1.work.lock');
+        $operationId = $this->post('a1')['operationId'];
+        $lock->release();
+        // A sparse file: 500 MB long, nothing on the disk
+        $file = fopen(PathHelper::getTmpDir() . 'products_shop_1_' . $operationId . '.jsonl.gz', 'c');
+        ftruncate($file, 500000000);
+        fclose($file);
+        $this->operations[$operationId]['bytes'] = 500000000;
+
+        $answer = $this->post('a1');
+
+        $this->assertSame(['failed', 'The file is over the 500 MB Dialog accepts'], [$answer['status'], $answer['message']]);
+        $this->assertCount(1, $this->batches);
+        $this->assertSame([], $this->files());
+    }
+
+    public function testCreatesTheTableAnUpgradeCouldNotCreate()
+    {
+        $this->hasTable = false;
+
+        $this->assertSame('success', $this->post('a1')['status']);
+    }
+
+    public function testKeepsThePathsOfTheServerOutOfTheMessage()
+    {
+        $this->s3Status = 503;
+        $operationId = $this->post('a1')['operationId'];
+        $this->assertSame('S3 answered HTTP 503 to the upload', $this->operations[$operationId]['message']);
+
+        // Products saved whose file is gone: the writer's error names its path
+        $this->operations[$operationId]['is_written'] = 0;
+        array_map('unlink', $this->files());
+
+        $this->assertSame('The products after 7 could not be written, see the logs of the module', $this->post('a1')['message']);
     }
 
     public function testRefusesContextsThatWouldPriceNothing()
@@ -261,6 +306,7 @@ class ProductBulkExportTest extends TestCase
 
         $client = $this->createMock(AskDialogClient::class);
         $client->method('requestProductsUploadForm')->willReturnCallback(function (): array {
+            $this->isConnected = false;
             if ($this->formError !== null) {
                 throw $this->formError;
             }
@@ -271,6 +317,7 @@ class ProductBulkExportTest extends TestCase
             return ['url' => 'https://s3.test', 'fields' => []];
         });
         $client->method('uploadProducts')->willReturnCallback(function (string $url, array $fields, string $path): HttpResponse {
+            $this->isConnected = false;
             $this->uploads[] = implode('', (array) gzfile($path));
 
             return new HttpResponse($this->s3Status, '');
@@ -282,7 +329,16 @@ class ProductBulkExportTest extends TestCase
     private function repository(): ProductBulkRepository
     {
         $repository = $this->createMock(ProductBulkRepository::class);
+        $repository->method('createMissingTable')->willReturnCallback(function (): void {
+            $this->hasTable = true;
+        });
+        $repository->method('reconnect')->willReturnCallback(function (): void {
+            $this->isConnected = true;
+        });
         $repository->method('find')->willReturnCallback(function (int $idShop, string $operationId): ?array {
+            if (!$this->hasTable || !$this->isConnected) {
+                throw new \RuntimeException('Query failed');
+            }
             $operation = $this->operations[$operationId] ?? null;
 
             return $operation !== null && $operation['id_shop'] === $idShop ? $operation : null;

@@ -98,6 +98,7 @@ class ProductBulkExport
         // One request at a time decides which operation is the shop's: two that overlap could end each other
         $turn = FileLock::acquire($this->lockPath($idShop, 'start'), true);
         try {
+            $this->repository->createMissingTable();
             $operation = $this->repository->find($idShop, $operationId);
             if ($operation === null) {
                 $total = $this->productRepository->countInShops($shopIds);
@@ -182,10 +183,11 @@ class ProductBulkExport
         } catch (\Throwable $e) {
             Logger::log('[AskDialog] Product bulk ' . $operationId . ': ' . $e->getMessage(), 3);
             $operation = $this->get($operation['id_shop'], $operationId);
+            $message = $this->publicMessage($e, $operation);
             if ($operation['failures'] >= count(self::BATCH_SIZES)) {
-                $this->fail($operation, $e->getMessage());
+                $this->fail($operation, $message);
             } else {
-                $this->repository->save($operationId, ['message' => $e->getMessage()]);
+                $this->repository->save($operationId, ['message' => $message]);
             }
         }
 
@@ -193,6 +195,19 @@ class ProductBulkExport
         if ($operation['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
             $this->deleteFile($this->filePath($operation));
         }
+    }
+
+    /**
+     * What Dialog may read of an error: the others can hold a path of the server or a query
+     */
+    private function publicMessage(\Throwable $error, array $operation): string
+    {
+        if ($error instanceof ProductBulkUploadException) {
+            return $error->getMessage();
+        }
+
+        return ($operation['is_written'] ? 'The upload failed' : 'The products after ' . $operation['last_id'] . ' could not be written')
+            . ', see the logs of the module';
     }
 
     /**
@@ -224,13 +239,18 @@ class ProductBulkExport
             (int) ceil($startedAt + $this->writingSeconds() - microtime(true)),
             self::BATCH_SIZES[$operation['failures']],
             function (array $progress) use ($operation): bool {
-                return $this->repository->save($operation['operation_id'], [
+                $isInProgress = $this->repository->save($operation['operation_id'], [
                     'products' => $operation['products'] + $progress['productsWritten'],
                     'last_id' => $progress['lastId'],
                     'bytes' => $progress['bytes'],
                     'failures' => 0,
                     'message' => null,
                 ]);
+                if ($progress['bytes'] > self::MAX_UPLOAD_BYTES) {
+                    throw new ProductBulkRefusedException('The file is over the 500 MB Dialog accepts');
+                }
+
+                return $isInProgress;
             }
         );
         if ($progress['isComplete']) {
@@ -244,12 +264,15 @@ class ProductBulkExport
     private function upload(array $operation): void
     {
         $path = $this->filePath($operation);
-        $this->checkFile($path, $operation);
-
         $this->allowSeconds(self::UPLOAD_TIME_LIMIT);
         $client = $this->client ?? new AskDialogClient();
-        $form = $client->requestProductsUploadForm($operation['run_id'], $operation['attempt_id']);
-        // Reading the file back takes a while on a large catalogue: another attempt may have come since
+        try {
+            $this->checkFile($path, $operation);
+            $form = $client->requestProductsUploadForm($operation['run_id'], $operation['attempt_id']);
+        } finally {
+            $this->repository->reconnect();
+        }
+        // Both take a while on a large catalogue or a slow network: another attempt may have come since
         if ($this->get($operation['id_shop'], $operation['operation_id'])['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
             return;
         }
@@ -259,7 +282,7 @@ class ProductBulkExport
             $this->repository->reconnect();
         }
         if ($status < 200 || $status > 299) {
-            throw new \RuntimeException('S3 answered HTTP ' . $status . ' to the upload');
+            throw new ProductBulkUploadException('S3 answered HTTP ' . $status . ' to the upload');
         }
 
         $this->repository->save($operation['operation_id'], ['status' => ProductBulkRepository::STATUS_SUCCESS, 'message' => null]);
@@ -269,9 +292,6 @@ class ProductBulkExport
     {
         if ($operation['products'] === 0) {
             throw new ProductBulkRefusedException('The shop has no product to export');
-        }
-        if ($operation['bytes'] > self::MAX_UPLOAD_BYTES) {
-            throw new ProductBulkRefusedException('The file is over the 500 MB Dialog accepts');
         }
 
         clearstatcache(true, $path);

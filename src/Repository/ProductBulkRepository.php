@@ -68,6 +68,19 @@ class ProductBulkRepository extends AbstractRepository
     }
 
     /**
+     * An upgrade that could not create the table does not run again: the first bulk repairs it. The
+     * table is looked for first, since a host may have taken the right to create one away.
+     */
+    public function createMissingTable(): void
+    {
+        $exists = $this->getDb()->getValue('SELECT 1 FROM information_schema.tables'
+            . ' WHERE table_schema = DATABASE() AND table_name = \'' . pSQL($this->getPrefix() . self::TABLE) . '\'', false);
+        if (!$exists) {
+            $this->write(self::createTableSql());
+        }
+    }
+
+    /**
      * @return array<string, mixed>|null null when the shop has no such operation
      */
     public function find(int $idShop, string $operationId): ?array
@@ -144,8 +157,8 @@ class ProductBulkRepository extends AbstractRepository
     }
 
     /**
-     * Opens the connection again: many hosts close it when it stays idle for a minute, which an
-     * upload can take
+     * Opens the connection again: many hosts close it when it stays idle for a minute, which reading
+     * the file back, waiting for the form or an upload can take
      */
     public function reconnect(): void
     {

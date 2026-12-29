@@ -29,6 +29,7 @@ if (!defined('_PS_VERSION_')) {
 use Dialog\AskDialog\Helper\Logger;
 use Dialog\AskDialog\Helper\PathHelper;
 use Dialog\AskDialog\Service\Export\ProductBulkRefusedException;
+use Dialog\AskDialog\Service\Export\ProductBulkUploadException;
 use Dialog\AskDialog\Service\Http\HttpResponse;
 use Dialog\AskDialog\Service\Http\HttpTransport;
 use Dialog\AskDialog\Service\Http\HttpTransportException;
@@ -188,7 +189,7 @@ class AskDialogClient
      * @return array{url: string, fields: array<string, string>}
      *
      * @throws ProductBulkRefusedException when Dialog refuses the attempt: asking again would not help
-     * @throws \RuntimeException when Dialog could not answer
+     * @throws ProductBulkUploadException when Dialog could not answer
      */
     public function requestProductsUploadForm(string $runId, string $attemptId): array
     {
@@ -200,7 +201,7 @@ class AskDialogClient
 
         $status = $response->getStatusCode();
         if ($status === 408 || $status === 429 || $status >= 500) {
-            throw new \RuntimeException('Dialog answered HTTP ' . $status . ' to the upload form request');
+            throw new ProductBulkUploadException('Dialog answered HTTP ' . $status . ' to the upload form request');
         }
         if ($status < 200 || $status > 299) {
             throw new ProductBulkRefusedException('Dialog refused the upload: HTTP ' . $status . ' ' . $response->getContent());
