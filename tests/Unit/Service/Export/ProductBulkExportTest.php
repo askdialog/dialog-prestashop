@@ -61,6 +61,9 @@ class ProductBulkExportTest extends TestCase
     /** @var \Exception|null */
     private $formError;
 
+    /** @var bool whether another attempt comes while the form is requested */
+    private $isReplacedAtForm = false;
+
     protected function setUp(): void
     {
         array_map('unlink', $this->files());
@@ -82,7 +85,7 @@ class ProductBulkExportTest extends TestCase
 
     public function testStartsNothingWhileAnotherProcessWorks()
     {
-        $lock = FileLock::acquire(PathHelper::getTmpDir() . '.products_shop_1.lock');
+        $lock = FileLock::acquire(PathHelper::getTmpDir() . '.products_shop_1.work.lock');
         $first = $this->post('a1');
         $again = $this->post('a1');
         $lock->release();
@@ -119,6 +122,15 @@ class ProductBulkExportTest extends TestCase
 
         $this->assertSame('failed', $answer['status']);
         $this->assertCount(1, $this->batches);
+        $this->assertSame([], $this->uploads);
+        $this->assertSame([], $this->files());
+    }
+
+    public function testAnOperationReplacedJustBeforeItsUploadIsNotUploaded()
+    {
+        $this->isReplacedAtForm = true;
+
+        $this->assertSame('failed', $this->post('a1')['status']);
         $this->assertSame([], $this->uploads);
         $this->assertSame([], $this->files());
     }
@@ -251,6 +263,9 @@ class ProductBulkExportTest extends TestCase
         $client->method('requestProductsUploadForm')->willReturnCallback(function (): array {
             if ($this->formError !== null) {
                 throw $this->formError;
+            }
+            if ($this->isReplacedAtForm) {
+                $this->operations[key($this->operations)]['status'] = 'failed';
             }
 
             return ['url' => 'https://s3.test', 'fields' => []];

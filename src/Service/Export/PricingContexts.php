@@ -62,8 +62,8 @@ class PricingContexts
      */
     public static function fromList($value): array
     {
-        if (!is_array($value) || empty($value) || count($value) > self::MAX_PAIRS) {
-            throw new \InvalidArgumentException('pricingContexts must hold 1 to ' . self::MAX_PAIRS . ' pairs');
+        if (!is_array($value) || empty($value) || count($value) > self::MAX_PAIRS || array_values($value) !== $value) {
+            throw new \InvalidArgumentException('pricingContexts must be a list of 1 to ' . self::MAX_PAIRS . ' pairs');
         }
 
         return array_map(function ($pair): array {
@@ -74,7 +74,7 @@ class PricingContexts
             }
 
             return self::parsePair($shopId . ':' . $country);
-        }, array_values($value));
+        }, $value);
     }
 
     /** @return array{shopId: int, country: string} */

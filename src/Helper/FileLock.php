@@ -42,11 +42,13 @@ class FileLock
     }
 
     /**
-     * @return self|null null when another process holds the lock
+     * @param bool $isPatient whether to wait for the process that holds the lock
+     *
+     * @return self|null null when another process holds the lock, never when patient
      *
      * @throws \RuntimeException when the file cannot be locked at all
      */
-    public static function acquire(string $path): ?self
+    public static function acquire(string $path, bool $isPatient = false): ?self
     {
         $handle = fopen($path, 'c');
         if ($handle === false) {
@@ -54,7 +56,7 @@ class FileLock
         }
 
         $isHeld = 0;
-        if (flock($handle, LOCK_EX | LOCK_NB, $isHeld)) {
+        if (flock($handle, $isPatient ? LOCK_EX : LOCK_EX | LOCK_NB, $isHeld)) {
             return new self($handle);
         }
         fclose($handle);

@@ -83,6 +83,8 @@ class PricingContextsTest extends TestCase
             'empty' => [[]],
             'not a list' => ['1:FR'],
             'one pair, not in a list' => [['shopId' => 1, 'country' => 'FR']],
+            'an object keyed by name' => [['fr' => ['shopId' => 1, 'country' => 'FR']]],
+            'a pair as text' => [['1:FR']],
             'no country' => [[['shopId' => 1]]],
             'shop id as text' => [[['shopId' => '1', 'country' => 'FR']]],
             'lower case' => [[['shopId' => 1, 'country' => 'fr']]],

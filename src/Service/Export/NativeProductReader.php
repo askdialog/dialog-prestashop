@@ -90,7 +90,8 @@ class NativeProductReader
 
     /**
      * Ids of the next products of the shops, active or not: `$limit` of them, or fewer when their
-     * combinations are too many to be read at once
+     * combinations are too many to be read at once. A product is never split: one that passes the
+     * bound alone is read alone.
      *
      * @param int[] $shopIds
      *

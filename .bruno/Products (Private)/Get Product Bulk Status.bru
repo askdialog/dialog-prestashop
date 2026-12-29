@@ -5,13 +5,13 @@ meta {
 }
 
 get {
-  url: {{base_url}}/module/askdialog/productsexportstatus
+  url: {{base_url}}/module/askdialog/productsexportstatus?operationId={{product_bulk_operation_id}}
   body: none
   auth: none
 }
 
 params:query {
-  operationId: 
+  operationId: {{product_bulk_operation_id}}
 }
 
 headers {

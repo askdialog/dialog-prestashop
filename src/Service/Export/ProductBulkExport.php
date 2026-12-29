@@ -95,16 +95,22 @@ class ProductBulkExport
         $startedAt = microtime(true);
         $operationId = substr(hash('sha256', json_encode([$idShop, $runId, $attemptId, $pricingContexts])), 0, 32);
 
-        $operation = $this->repository->find($idShop, $operationId);
-        if ($operation === null) {
-            $total = $this->productRepository->countInShops($shopIds);
-            $this->repository->create($idShop, $operationId, $runId, $attemptId, $pricingContexts, $total);
-            $operation = $this->get($idShop, $operationId);
+        // One request at a time decides which operation is the shop's: two that overlap could end each other
+        $turn = FileLock::acquire($this->lockPath($idShop, 'start'), true);
+        try {
+            $operation = $this->repository->find($idShop, $operationId);
+            if ($operation === null) {
+                $total = $this->productRepository->countInShops($shopIds);
+                $this->repository->create($idShop, $operationId, $runId, $attemptId, $pricingContexts, $total);
+                $operation = $this->get($idShop, $operationId);
+            }
+            if ($operation['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
+                return $this->answer($operation, false);
+            }
+            $this->repository->replaceOthers($idShop, $operationId);
+        } finally {
+            $turn->release();
         }
-        if ($operation['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
-            return $this->answer($operation, false);
-        }
-        $this->repository->replaceOthers($idShop, $operationId);
 
         $lock = FileLock::acquire($this->lockPath($idShop));
         if ($lock === null) {
@@ -243,12 +249,19 @@ class ProductBulkExport
         $this->allowSeconds(self::UPLOAD_TIME_LIMIT);
         $client = $this->client ?? new AskDialogClient();
         $form = $client->requestProductsUploadForm($operation['run_id'], $operation['attempt_id']);
-        $status = $client->uploadProducts($form['url'], $form['fields'], $path)->getStatusCode();
+        // Reading the file back takes a while on a large catalogue: another attempt may have come since
+        if ($this->get($operation['id_shop'], $operation['operation_id'])['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
+            return;
+        }
+        try {
+            $status = $client->uploadProducts($form['url'], $form['fields'], $path)->getStatusCode();
+        } finally {
+            $this->repository->reconnect();
+        }
         if ($status < 200 || $status > 299) {
             throw new \RuntimeException('S3 answered HTTP ' . $status . ' to the upload');
         }
 
-        $this->repository->reconnect();
         $this->repository->save($operation['operation_id'], ['status' => ProductBulkRepository::STATUS_SUCCESS, 'message' => null]);
     }
 
@@ -356,8 +369,8 @@ class ProductBulkExport
     }
 
     /** A dot file, which cleanTmpFiles() skips: deleting a held lock would let a second process in */
-    private function lockPath(int $idShop): string
+    private function lockPath(int $idShop, string $purpose = 'work'): string
     {
-        return PathHelper::getTmpDir() . '.products_shop_' . $idShop . '.lock';
+        return PathHelper::getTmpDir() . '.products_shop_' . $idShop . '.' . $purpose . '.lock';
     }
 }
