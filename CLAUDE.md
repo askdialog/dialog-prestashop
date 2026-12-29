@@ -128,8 +128,17 @@ Dialog (the ChatGPT plugin) hands a cart over in a signed link to `controllers/f
 - `defaultLanguage` and `languages` are `lang.locale` as stored (`fr-FR`); when it is empty, `language_code`, then `iso_code` (`LanguageRepository::localeOf`, shared with the product export). The path of `url` keeps `iso_code`, as PrestaShop does.
 - `url` is the home page in the default language, on the shop's main address. `ShopRootUrl` builds it because `Link` reads the SSL and friendly URL settings of the request's shop and gives an inactive shop no domain.
 
+### Native categories (DAT-3533)
+`controllers/front/categories.php`, private key: categories as PrestaShop stores them, independent of products and of the historical export. Nothing calls it yet.
+
+- `?afterId=<id>&limit=<1-500, default 100>` returns `{items, nextCursor}` in increasing `id_category` order; `nextCursor` is the last id, or null on the last page. `?id=<id>` returns one record, built by the same `NativeCategoryReader` path, or 404. A query parameter and not a path segment: `/categories/5` would need a `moduleRoutes` hook on every installed module, and friendly URLs.
+- Scope: every shop not deleted when multistore is active, inactive ones included; the shop of the request otherwise. A category with no shop in scope is absent.
+- Root and inactive categories are returned: choosing collections is Dialog's job.
+- One translation per shop and active language it serves; `locale` is `lang.locale` as stored (`fr-FR`), with the historical export's fallback when it is empty (`LanguageRepository::localeOf`). `additional_description` exists from PrestaShop 8 on. `url` is left out without a slug, and for a shop with no resolvable address (an inactive one): `Link` would build a URL without a host.
+- `images` holds the original cover, if any: one per category, shared by the shops.
+
 ### API authentication
-Front controllers called by Dialog run as AJAX from their constructor, so PrestaShop skips the storefront header and its `actionFrontControllerSetMedia` hook. `ApiKeyAuthTrait::requireApiKey()` reads the key from `X-Api-Key`, then `Authorization: Token <key>`, then the same in `$_SERVER` (`HTTP_X_API_KEY`, `HTTP_AUTHORIZATION`, `REDIRECT_HTTP_AUTHORIZATION`) for hosts that strip headers, and compares it in constant time: 401 when missing, 403 when wrong. `feed`, `exportstatus`, `logs`, `shoppers` and `shops` take the private key; `api` takes the public key, which is printed in every storefront page and so never gates customer data.
+Front controllers called by Dialog run as AJAX from their constructor, so PrestaShop skips the storefront header and its `actionFrontControllerSetMedia` hook. `ApiKeyAuthTrait::requireApiKey()` reads the key from `X-Api-Key`, then `Authorization: Token <key>`, then the same in `$_SERVER` (`HTTP_X_API_KEY`, `HTTP_AUTHORIZATION`, `REDIRECT_HTTP_AUTHORIZATION`) for hosts that strip headers, and compares it in constant time: 401 when missing, 403 when wrong. `feed`, `exportstatus`, `logs`, `shoppers`, `categories` and `shops` take the private key; `api` takes the public key, which is printed in every storefront page and so never gates customer data.
 
 ## Refactoring History
 
