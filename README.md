@@ -157,9 +157,9 @@ Parameters:
 ]
 ```
 
-An amount is what the shop's product page shows a visitor from that country who is not logged in, in the shop's default currency: discounts, taxes and tax display included, at the product's minimal quantity. `regularPrice` is the price before discount, `null` without one.
+An amount is what the shop's product page shows a visitor from that country who is not logged in, in the shop's default currency: discounts, taxes and tax display included, at the product's minimal quantity. `regularPrice` is the same price without the reduction, and `null` when no reduction lowers it: a fixed specific price or a customer group's discount is already the price, so it gives none.
 
-A pair has no entry when the shop does not sell the product or the combination, does not serve the country, or when PrestaShop gives no price. `"0.00"` is a real free price. Without `pricingContexts`, `prices` is empty.
+A pair has no entry when the shop does not sell the product or the combination, does not serve the country, when PrestaShop gives no price, or when a store's module fails while computing it (PrestaShop's log then says why). `"0.00"` is a real free price. Without `pricingContexts`, `prices` is empty.
 
 ### Export Status API Endpoints
 
