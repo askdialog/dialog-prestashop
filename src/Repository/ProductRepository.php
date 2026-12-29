@@ -301,7 +301,7 @@ class ProductRepository extends AbstractRepository
     }
 
     /**
-     * Shop associations of each product, with its status and default category in each shop
+     * Shop associations of each product, with its status, default category and minimal quantity in each shop
      *
      * @param int[] $productIds
      * @param int[] $shopIds
@@ -310,7 +310,7 @@ class ProductRepository extends AbstractRepository
      */
     public function findShopRowsByIds(array $productIds, array $shopIds): array
     {
-        return $this->groupBy($this->selectRows('SELECT ps.id_product, ps.id_shop, ps.active, ps.id_category_default
+        return $this->groupBy($this->selectRows('SELECT ps.id_product, ps.id_shop, ps.active, ps.id_category_default, ps.minimal_quantity
                 FROM ' . $this->getPrefix() . 'product_shop ps
                 WHERE ps.id_product IN (' . $this->escapeIds($productIds) . ')
                     AND ps.id_shop IN (' . $this->escapeIds($shopIds) . ')
