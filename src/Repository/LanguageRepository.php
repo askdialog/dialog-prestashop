@@ -79,12 +79,11 @@ class LanguageRepository extends AbstractRepository
     }
 
     /**
-     * Resolve a usable locale key for a language. PrestaShop's `locale` can be
-     * empty for manually-added custom languages, so fall back to `language_code`
-     * then `iso_code` (always set) to avoid emitting translations under an empty
-     * key that never resolves at read time.
+     * A usable locale for a language. PrestaShop's `locale` can be empty for manually-added
+     * custom languages, so fall back to `language_code` then `iso_code` (always set) to avoid
+     * emitting translations under an empty key that never resolves at read time.
      *
-     * @param array $lang Row from findAll()
+     * @param array $lang Row with locale, language_code and iso_code
      *
      * @return string
      */

@@ -119,6 +119,15 @@ Dialog (the ChatGPT plugin) hands a cart over in a signed link to `controllers/f
 - `handoff_ref` is base64url, stored `ascii_bin` to compare case-sensitively. Upgrade 1.7.0 drops and recreates the table: the unreleased DEC-3660 spike (#70) made one keyed on the cart alone. Crediting orders to a handoff is later work; the spike's `actionValidateOrder` stays retired.
 - Unit tests: `composer install` then `composer test` (PHPUnit, PHP 8.1+; dev-only, the module ships without vendor/).
 
+### Native categories (DAT-3533)
+`controllers/front/categories.php`, private key: categories as PrestaShop stores them, independent of products and of the historical export. Nothing calls it yet.
+
+- `?afterId=<id>&limit=<1-500, default 100>` returns `{items, nextCursor}` in increasing `id_category` order; `nextCursor` is the last id, or null on the last page. `?id=<id>` returns one record, built by the same `NativeCategoryReader` path, or 404. A query parameter and not a path segment: `/categories/5` would need a `moduleRoutes` hook on every installed module, and friendly URLs.
+- Scope: every shop not deleted when multistore is active, inactive ones included; the shop of the request otherwise. A category with no shop in scope is absent.
+- Root and inactive categories are returned: choosing collections is Dialog's job.
+- One translation per shop and active language it serves; `locale` is `lang.locale` as stored (`fr-FR`), with the historical export's fallback when it is empty (`LanguageRepository::localeOf`). `additional_description` exists from PrestaShop 8 on. `url` is left out without a slug, and for a shop with no resolvable address (an inactive one): `Link` would build a URL without a host.
+- `images` holds the original cover, if any: one per category, shared by the shops.
+
 ### Native product records (DAT-3534)
 `products?id=<id_product>` (`controllers/front/products.php`, private key) answers one product as a native record, 404 when no shop of the scope carries it. The product bulk writes the same record, one per line. Nothing calls the bulk yet: prices per context (DAT-3536) and the export run with its upload (DAT-3542) plug into it.
 
@@ -130,7 +139,7 @@ Dialog (the ChatGPT plugin) hands a cart over in a signed link to `controllers/f
 - `Link` loads the product for each value it is not given, an empty EAN-13 included: the reader hands it a `Product` filled from the batch. `Link` also reads the SSL and friendly URL settings of the ambient shop, so each shop's links are built in that shop's context.
 
 ### API authentication
-Front controllers called by Dialog run as AJAX from their constructor, so PrestaShop skips the storefront header and its `actionFrontControllerSetMedia` hook. `ApiKeyAuthTrait::requireApiKey()` reads the key from `X-Api-Key`, then `Authorization: Token <key>`, then the same in `$_SERVER` (`HTTP_X_API_KEY`, `HTTP_AUTHORIZATION`, `REDIRECT_HTTP_AUTHORIZATION`) for hosts that strip headers, and compares it in constant time: 401 when missing, 403 when wrong. `feed`, `exportstatus`, `logs`, `shoppers` and `products` take the private key; `api` takes the public key, which is printed in every storefront page and so never gates customer data.
+Front controllers called by Dialog run as AJAX from their constructor, so PrestaShop skips the storefront header and its `actionFrontControllerSetMedia` hook. `ApiKeyAuthTrait::requireApiKey()` reads the key from `X-Api-Key`, then `Authorization: Token <key>`, then the same in `$_SERVER` (`HTTP_X_API_KEY`, `HTTP_AUTHORIZATION`, `REDIRECT_HTTP_AUTHORIZATION`) for hosts that strip headers, and compares it in constant time: 401 when missing, 403 when wrong. `feed`, `exportstatus`, `logs`, `shoppers`, `categories` and `products` take the private key; `api` takes the public key, which is printed in every storefront page and so never gates customer data.
 
 ## Refactoring History
 

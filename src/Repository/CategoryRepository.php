@@ -179,4 +179,91 @@ class CategoryRepository extends AbstractRepository
 
         return $results ?: [];
     }
+
+    /**
+     * Categories after an id that at least one of the shops has, active or not, in id order
+     *
+     * @param int[] $shopIds
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function findNativePage(array $shopIds, int $afterId, int $limit): array
+    {
+        return $this->selectRows('SELECT c.id_category, c.id_parent, c.active
+                FROM ' . $this->getPrefix() . 'category c
+                WHERE c.id_category > ' . $afterId . '
+                    AND EXISTS (
+                        SELECT 1 FROM ' . $this->getPrefix() . 'category_shop cs
+                        WHERE cs.id_category = c.id_category
+                            AND cs.id_shop IN (' . $this->escapeIds($shopIds) . ')
+                    )
+                ORDER BY c.id_category
+                LIMIT ' . $limit);
+    }
+
+    /**
+     * @param int[] $shopIds
+     *
+     * @return array<int, int[]> Shop ids by id_category
+     */
+    public function findShopIdsByIds(array $categoryIds, array $shopIds): array
+    {
+        if (empty($categoryIds)) {
+            return [];
+        }
+
+        $rows = $this->selectRows('SELECT cs.id_category, cs.id_shop
+                FROM ' . $this->getPrefix() . 'category_shop cs
+                WHERE cs.id_category IN (' . $this->escapeIds($categoryIds) . ')
+                    AND cs.id_shop IN (' . $this->escapeIds($shopIds) . ')
+                ORDER BY cs.id_category, cs.id_shop');
+
+        $byCategory = [];
+        foreach ($rows as $row) {
+            $byCategory[(int) $row['id_category']][] = (int) $row['id_shop'];
+        }
+
+        return $byCategory;
+    }
+
+    /**
+     * Texts of categories in each shop that has them, in the active languages the shop serves
+     *
+     * @param int[] $shopIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_category
+     */
+    public function findNativeTranslationsByIds(array $categoryIds, array $shopIds): array
+    {
+        if (empty($categoryIds)) {
+            return [];
+        }
+
+        $hasAdditionalDesc = $this->columnExists('category_lang', 'additional_description');
+
+        return $this->groupBy($this->selectRows('SELECT
+                    cl.id_category,
+                    cl.id_shop,
+                    cl.id_lang,
+                    l.locale,
+                    l.language_code,
+                    l.iso_code,
+                    cl.name,
+                    cl.description,
+                    ' . ($hasAdditionalDesc ? 'cl.additional_description,' : '') . '
+                    cl.link_rewrite
+                FROM ' . $this->getPrefix() . 'category_lang cl
+                INNER JOIN ' . $this->getPrefix() . 'category_shop cs
+                    ON cs.id_category = cl.id_category
+                    AND cs.id_shop = cl.id_shop
+                INNER JOIN ' . $this->getPrefix() . 'lang l
+                    ON l.id_lang = cl.id_lang
+                    AND l.active = 1
+                INNER JOIN ' . $this->getPrefix() . 'lang_shop ls
+                    ON ls.id_lang = cl.id_lang
+                    AND ls.id_shop = cl.id_shop
+                WHERE cl.id_category IN (' . $this->escapeIds($categoryIds) . ')
+                    AND cl.id_shop IN (' . $this->escapeIds($shopIds) . ')
+                ORDER BY cl.id_category, cl.id_shop, cl.id_lang'), 'id_category');
+    }
 }
