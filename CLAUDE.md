@@ -110,6 +110,14 @@ Feeds the Shoppers page in Dialog. After the shopper consents, the widget posts 
 - A split order (orders sharing a reference) is one summary with one entry per order: its state (`paid` and `shipped` flags of `order_state`, which has no delivered flag; `delivered`, `canceled`, `refund`, `error` against `PS_OS_DELIVERED`, `PS_OS_CANCELED`, `PS_OS_REFUND`, `PS_OS_ERROR`), dates from `order_history` (first shipped state, first `PS_OS_DELIVERED`, latest cancelled or payment error), latest `order_carrier` (tracking number, carrier name, `carrier.url` with `@` replaced by the number) and lines. No estimated delivery date.
 - `OrderByReferenceReader` reads, `OrderSummaryBuilder` writes the answer (unit tested, with `OrderOwnership`).
 
+### Native CMS pages (DAT-3540)
+`controllers/front/cms.php`, private key: PrestaShop's own CMS pages, read directly, next to the historical pages file (`CmsExportService`), which stays as is.
+
+- `?afterId=<id_cms>&limit=<1-500, default 100>` returns `{items, nextCursor}` by increasing id; `nextCursor` is the last id, null on the last page. `?id=<id_cms>` returns one record, equal to its item in the page, or 404. A failed read answers 500, never an empty page.
+- A record has `id_cms`, `active` (disabled pages are included), `shopIds` and one `translations` entry per shop and active language of that shop. `locale` is `lang.locale` as stored (`fr-FR`), with the product export's fallback when it is empty.
+- In a multistore install every non-deleted shop is read, whichever shop is called. A disabled shop's texts have no `url`: PrestaShop resolves no domain for it.
+- `CmsPageReader` builds each URL inside its shop's context. PrestaShop settles friendly URLs once per request, so a shop whose `PS_REWRITING_SETTINGS` differs from the called shop's gets its `index.php?id_cms=` address.
+
 ### Cart handoff (1.7.0, DEC-4029)
 Dialog (the ChatGPT plugin) hands a cart over in a signed link to `controllers/front/handoff.php`, `index.php?fc=module&module=askdialog&controller=handoff&p=<p>&s=<s>`, a form that works with friendly URLs on or off. The contract is shared with dialog-ecom and dialog-mcp-server (payload v1); `tests/fixtures/handoff-v1-vectors.json` holds its vectors, copied byte for byte.
 
@@ -138,7 +146,7 @@ Dialog (the ChatGPT plugin) hands a cart over in a signed link to `controllers/f
 - `images` holds the original cover, if any: one per category, shared by the shops.
 
 ### API authentication
-Front controllers called by Dialog run as AJAX from their constructor, so PrestaShop skips the storefront header and its `actionFrontControllerSetMedia` hook. `ApiKeyAuthTrait::requireApiKey()` reads the key from `X-Api-Key`, then `Authorization: Token <key>`, then the same in `$_SERVER` (`HTTP_X_API_KEY`, `HTTP_AUTHORIZATION`, `REDIRECT_HTTP_AUTHORIZATION`) for hosts that strip headers, and compares it in constant time: 401 when missing, 403 when wrong. `feed`, `exportstatus`, `logs`, `shoppers`, `categories` and `shops` take the private key; `api` takes the public key, which is printed in every storefront page and so never gates customer data.
+Front controllers called by Dialog run as AJAX from their constructor, so PrestaShop skips the storefront header and its `actionFrontControllerSetMedia` hook. `ApiKeyAuthTrait::requireApiKey()` reads the key from `X-Api-Key`, then `Authorization: Token <key>`, then the same in `$_SERVER` (`HTTP_X_API_KEY`, `HTTP_AUTHORIZATION`, `REDIRECT_HTTP_AUTHORIZATION`) for hosts that strip headers, and compares it in constant time: 401 when missing, 403 when wrong. `feed`, `exportstatus`, `logs`, `shoppers`, `categories`, `shops` and `cms` take the private key; `api` takes the public key, which is printed in every storefront page and so never gates customer data.
 
 ## Refactoring History
 

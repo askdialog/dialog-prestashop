@@ -1,0 +1,20 @@
+meta {
+  name: Get CMS Pages
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/module/askdialog/cms?afterId=0&limit=100
+  body: none
+  auth: none
+}
+
+params:query {
+  afterId: 0
+  limit: 100
+}
+
+headers {
+  X-Api-Key: {{api_key_private}}
+}
