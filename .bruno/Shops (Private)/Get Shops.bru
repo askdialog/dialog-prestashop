@@ -1,0 +1,15 @@
+meta {
+  name: Get Shops
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/module/askdialog/shops
+  body: none
+  auth: none
+}
+
+headers {
+  X-Api-Key: {{api_key_private}}
+}
