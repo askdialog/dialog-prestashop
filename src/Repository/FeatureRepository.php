@@ -71,4 +71,37 @@ class FeatureRepository extends AbstractRepository
 
         return $this->groupBy($results, 'id_product');
     }
+
+    /**
+     * Features of each product, one row per value and language. A feature with no text in a
+     * language keeps its row, with null texts.
+     *
+     * @param int[] $productIds
+     * @param int[] $languageIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_product
+     */
+    public function findByProductIdsInLanguages(array $productIds, array $languageIds): array
+    {
+        return $this->groupBy($this->selectRows('SELECT
+                    fp.id_product,
+                    fp.id_feature,
+                    fp.id_feature_value,
+                    l.id_lang,
+                    fl.name AS feature_name,
+                    fvl.value AS feature_value
+                FROM ' . $this->getPrefix() . 'feature_product fp
+                INNER JOIN ' . $this->getPrefix() . 'feature f
+                    ON f.id_feature = fp.id_feature
+                INNER JOIN ' . $this->getPrefix() . 'lang l
+                    ON l.id_lang IN (' . $this->escapeIds($languageIds) . ')
+                LEFT JOIN ' . $this->getPrefix() . 'feature_lang fl
+                    ON fl.id_feature = fp.id_feature
+                    AND fl.id_lang = l.id_lang
+                LEFT JOIN ' . $this->getPrefix() . 'feature_value_lang fvl
+                    ON fvl.id_feature_value = fp.id_feature_value
+                    AND fvl.id_lang = l.id_lang
+                WHERE fp.id_product IN (' . $this->escapeIds($productIds) . ')
+                ORDER BY fp.id_product, f.position, fp.id_feature, fp.id_feature_value, l.id_lang'), 'id_product');
+    }
 }

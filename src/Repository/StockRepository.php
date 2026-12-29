@@ -135,6 +135,46 @@ class StockRepository extends AbstractRepository
     }
 
     /**
+     * Stock rows of the products and their combinations as each shop reads them: a shop sharing
+     * its group's stock gets the group's rows, every other shop its own
+     *
+     * @param int[] $productIds
+     * @param int[] $shopIds
+     *
+     * @return array<int, array<int, array<int, array<string, mixed>>>> id_product => id_shop => rows
+     */
+    public function findByProductIdsInShops(array $productIds, array $shopIds): array
+    {
+        $shopIdsByRestriction = [];
+        foreach ($shopIds as $idShop) {
+            $shopIdsByRestriction[$this->getStockShopRestriction($idShop)][] = (int) $idShop;
+        }
+
+        $rowsByProduct = [];
+        foreach ($shopIdsByRestriction as $restriction => $readers) {
+            $rows = $this->selectRows('SELECT
+                        sa.id_product,
+                        sa.id_product_attribute,
+                        sa.id_shop_group,
+                        sa.quantity,
+                        sa.physical_quantity,
+                        sa.reserved_quantity,
+                        sa.out_of_stock
+                    FROM ' . $this->getPrefix() . 'stock_available sa
+                    WHERE sa.id_product IN (' . $this->escapeIds($productIds) . ')
+                        AND ' . $restriction . '
+                    ORDER BY sa.id_product, sa.id_product_attribute');
+            foreach ($rows as $row) {
+                foreach ($readers as $idShop) {
+                    $rowsByProduct[(int) $row['id_product']][$idShop][] = $row;
+                }
+            }
+        }
+
+        return $rowsByProduct;
+    }
+
+    /**
      * WHERE fragment for ps_stock_available.
      * When share_stock is on, PS uses id_shop = 0 / id_shop_group = X instead of id_shop = X.
      */

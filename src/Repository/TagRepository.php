@@ -65,4 +65,23 @@ class TagRepository extends AbstractRepository
 
         return $this->groupBy($results, 'id_product');
     }
+
+    /**
+     * Tags of each product with their language
+     *
+     * @param int[] $productIds
+     * @param int[] $languageIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_product
+     */
+    public function findByProductIdsInLanguages(array $productIds, array $languageIds): array
+    {
+        return $this->groupBy($this->selectRows('SELECT pt.id_product, t.id_lang, t.name
+                FROM ' . $this->getPrefix() . 'product_tag pt
+                INNER JOIN ' . $this->getPrefix() . 'tag t
+                    ON t.id_tag = pt.id_tag
+                WHERE pt.id_product IN (' . $this->escapeIds($productIds) . ')
+                    AND t.id_lang IN (' . $this->escapeIds($languageIds) . ')
+                ORDER BY pt.id_product, t.id_lang, t.name, t.id_tag'), 'id_product');
+    }
 }

@@ -867,32 +867,12 @@ class ProductExportService
             $outOfStock = isset($this->outOfStockByShop[$idShop][$productId])
                 ? $this->outOfStockByShop[$idShop][$productId]
                 : 0;
-            if (!$this->shopTakesOrdersOutOfStock($outOfStock, $idShop)) {
+            if (!OutOfStockPolicy::allowsOrders($outOfStock, $idShop)) {
                 return 'DENY';
             }
         }
 
         return 'CONTINUE';
-    }
-
-    /**
-     * Product::isAvailableWhenOutOfStock with the given shop's configuration
-     * instead of the ambient one.
-     *
-     * @param int $outOfStock
-     * @param int $idShop
-     *
-     * @return bool
-     */
-    private function shopTakesOrdersOutOfStock($outOfStock, $idShop)
-    {
-        if (!ShopMarketMap::shopConfiguration('PS_STOCK_MANAGEMENT', $idShop)) {
-            return true;
-        }
-
-        return $outOfStock === 2
-            ? (bool) ShopMarketMap::shopConfiguration('PS_ORDER_OUT_OF_STOCK', $idShop)
-            : (bool) $outOfStock;
     }
 
     /**

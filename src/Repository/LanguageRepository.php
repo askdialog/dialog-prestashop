@@ -59,6 +59,26 @@ class LanguageRepository extends AbstractRepository
     }
 
     /**
+     * Active languages at least one of the shops serves
+     *
+     * @param int[] $shopIds
+     *
+     * @return int[]
+     */
+    public function findIdsServedByShops(array $shopIds): array
+    {
+        $rows = $this->selectRows('SELECT DISTINCT l.id_lang
+                FROM ' . $this->getPrefix() . 'lang l
+                INNER JOIN ' . $this->getPrefix() . 'lang_shop ls
+                    ON ls.id_lang = l.id_lang
+                    AND ls.id_shop IN (' . $this->escapeIds($shopIds) . ')
+                WHERE l.active = 1
+                ORDER BY l.id_lang');
+
+        return array_map('intval', array_column($rows, 'id_lang'));
+    }
+
+    /**
      * A usable locale for a language. PrestaShop's `locale` can be empty for manually-added
      * custom languages, so fall back to `language_code` then `iso_code` (always set) to avoid
      * emitting translations under an empty key that never resolves at read time.

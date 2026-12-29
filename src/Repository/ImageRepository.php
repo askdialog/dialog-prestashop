@@ -98,4 +98,49 @@ class ImageRepository extends AbstractRepository
 
         return $this->groupBy($results, 'id_product_attribute');
     }
+
+    /**
+     * Images of each product with the shops showing them, one row per image and shop. An image no
+     * shop shows keeps one row, with a null id_shop.
+     *
+     * @param int[] $productIds
+     * @param int[] $shopIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_product
+     */
+    public function findByProductIdsInShops(array $productIds, array $shopIds): array
+    {
+        return $this->groupBy($this->selectRows('SELECT
+                    i.id_product,
+                    i.id_image,
+                    i.position,
+                    i.cover,
+                    ishop.id_shop,
+                    ishop.cover AS shop_cover
+                FROM ' . $this->getPrefix() . 'image i
+                LEFT JOIN ' . $this->getPrefix() . 'image_shop ishop
+                    ON ishop.id_image = i.id_image
+                    AND ishop.id_shop IN (' . $this->escapeIds($shopIds) . ')
+                WHERE i.id_product IN (' . $this->escapeIds($productIds) . ')
+                ORDER BY i.id_product, i.position, i.id_image, ishop.id_shop'), 'id_product');
+    }
+
+    /**
+     * Image ids of each combination, in image order
+     *
+     * @param int[] $productIds
+     *
+     * @return array<int, array<int, array<string, mixed>>> Grouped by id_product_attribute
+     */
+    public function findCombinationImageIdsByProductIds(array $productIds): array
+    {
+        return $this->groupBy($this->selectRows('SELECT pai.id_product_attribute, pai.id_image
+                FROM ' . $this->getPrefix() . 'product_attribute pa
+                INNER JOIN ' . $this->getPrefix() . 'product_attribute_image pai
+                    ON pai.id_product_attribute = pa.id_product_attribute
+                INNER JOIN ' . $this->getPrefix() . 'image i
+                    ON i.id_image = pai.id_image
+                WHERE pa.id_product IN (' . $this->escapeIds($productIds) . ')
+                ORDER BY pai.id_product_attribute, i.position, i.id_image'), 'id_product_attribute');
+    }
 }
