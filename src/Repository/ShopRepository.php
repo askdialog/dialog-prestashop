@@ -29,7 +29,8 @@ if (!defined('_PS_VERSION_')) {
 /**
  * Class ShopRepository
  *
- * Multistore topology reads: which active countries each shop is associated with.
+ * Multistore topology reads: which active countries, currencies and languages each shop
+ * is associated with.
  */
 class ShopRepository extends AbstractRepository
 {
@@ -62,5 +63,50 @@ class ShopRepository extends AbstractRepository
         }
 
         return $byShop;
+    }
+
+    /**
+     * Active countries associated with each shop, overlaps kept. Unlike
+     * getActiveCountryIsoByShop(), a failed query throws: the caller must not take
+     * it for shops that serve no country.
+     *
+     * @return array<int, array<int, array{iso_code: string}>> keyed by id_shop
+     */
+    public function findCountriesByShop(): array
+    {
+        return $this->findAssociatedByShop('country', 'e.iso_code', 'e.active = 1');
+    }
+
+    /**
+     * @return array<int, array<int, array{iso_code: string}>> keyed by id_shop
+     */
+    public function findCurrenciesByShop(): array
+    {
+        return $this->findAssociatedByShop('currency', 'e.iso_code', 'e.active = 1 AND e.deleted = 0');
+    }
+
+    /**
+     * @return array<int, array<int, array{iso_code: string, language_code: string, locale: string}>> keyed by id_shop
+     */
+    public function findLanguagesByShop(): array
+    {
+        return $this->findAssociatedByShop('lang', 'e.iso_code, e.language_code, e.locale', 'e.active = 1');
+    }
+
+    /**
+     * @param string $table entity table, associated with shops by `<table>_shop`
+     * @param string $columns columns of the entity, aliased `e`
+     * @param string $where condition on the entity
+     *
+     * @return array<int, array<int, array<string, mixed>>>
+     */
+    private function findAssociatedByShop(string $table, string $columns, string $where): array
+    {
+        return $this->groupBy($this->selectRows('SELECT es.id_shop, ' . $columns . '
+                FROM ' . $this->getPrefix() . $table . '_shop es
+                INNER JOIN ' . $this->getPrefix() . $table . ' e
+                    ON e.id_' . $table . ' = es.id_' . $table . '
+                WHERE ' . $where . '
+                ORDER BY es.id_shop, e.iso_code'), 'id_shop');
     }
 }
