@@ -204,7 +204,7 @@ class AskDialogClient
             throw new ProductBulkUploadException('Dialog answered HTTP ' . $status . ' to the upload form request');
         }
         if ($status < 200 || $status > 299) {
-            throw new ProductBulkRefusedException('Dialog refused the upload: HTTP ' . $status . ' ' . $response->getContent());
+            throw new ProductBulkRefusedException('Dialog refused the upload: HTTP ' . $status);
         }
 
         $form = json_decode($response->getContent(), true)['productsUploadUrl'] ?? null;

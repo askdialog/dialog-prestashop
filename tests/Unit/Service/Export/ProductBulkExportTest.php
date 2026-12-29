@@ -226,6 +226,7 @@ class ProductBulkExportTest extends TestCase
         $answer = $this->post('a1');
 
         $this->assertSame(['failed', 'The file is over the 500 MB Dialog accepts'], [$answer['status'], $answer['message']]);
+        $this->assertSame(500000000, $this->operations[$operationId]['bytes'], 'a batch over the limit is never saved');
         $this->assertCount(1, $this->batches);
         $this->assertSame([], $this->files());
     }

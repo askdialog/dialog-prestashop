@@ -239,18 +239,18 @@ class ProductBulkExport
             (int) ceil($startedAt + $this->writingSeconds() - microtime(true)),
             self::BATCH_SIZES[$operation['failures']],
             function (array $progress) use ($operation): bool {
-                $isInProgress = $this->repository->save($operation['operation_id'], [
+                // Before the save: a call killed in between would leave a file nothing checks again
+                if ($progress['bytes'] > self::MAX_UPLOAD_BYTES) {
+                    throw new ProductBulkRefusedException('The file is over the 500 MB Dialog accepts');
+                }
+
+                return $this->repository->save($operation['operation_id'], [
                     'products' => $operation['products'] + $progress['productsWritten'],
                     'last_id' => $progress['lastId'],
                     'bytes' => $progress['bytes'],
                     'failures' => 0,
                     'message' => null,
                 ]);
-                if ($progress['bytes'] > self::MAX_UPLOAD_BYTES) {
-                    throw new ProductBulkRefusedException('The file is over the 500 MB Dialog accepts');
-                }
-
-                return $isInProgress;
             }
         );
         if ($progress['isComplete']) {
