@@ -57,4 +57,25 @@ class LanguageRepository extends AbstractRepository
 
         return $results;
     }
+
+    /**
+     * A usable locale for a language. PrestaShop's `locale` can be empty for manually-added
+     * custom languages, so fall back to `language_code` then `iso_code` (always set) to avoid
+     * emitting translations under an empty key that never resolves at read time.
+     *
+     * @param array $lang Row with locale, language_code and iso_code
+     *
+     * @return string
+     */
+    public static function localeOf(array $lang)
+    {
+        if (!empty($lang['locale'])) {
+            return $lang['locale'];
+        }
+        if (!empty($lang['language_code'])) {
+            return $lang['language_code'];
+        }
+
+        return $lang['iso_code'];
+    }
 }
