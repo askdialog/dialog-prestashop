@@ -46,26 +46,65 @@ class NativeProductJsonlWriterTest extends TestCase
     {
         $progress = $this->writer()->write($this->path, [1], [], 0, 0, 60, 2);
 
-        $this->assertSame(self::LINES, file_get_contents($this->path));
-        $this->assertSame(['lastId' => 7, 'bytes' => strlen(self::LINES), 'productsWritten' => 3, 'isComplete' => true], $progress);
+        $this->assertSame(self::LINES, $this->unzipped());
+        $this->assertSame(['lastId' => 7, 'bytes' => filesize($this->path), 'productsWritten' => 3, 'isComplete' => true], $progress);
+        $this->assertSame(3, NativeProductJsonlWriter::countLines($this->path));
     }
 
     public function testResumesOutOfTimeWithoutRepeatingTheLinesOfACallThatDied()
     {
         $first = $this->writer()->write($this->path, [1], [], 0, 0, 0, 2);
-        $this->assertSame(['lastId' => 2, 'bytes' => 17, 'productsWritten' => 1, 'isComplete' => false], $first);
+        $this->assertSame(['lastId' => 2, 'bytes' => filesize($this->path), 'productsWritten' => 1, 'isComplete' => false], $first);
 
         // Written by a call that died before its progress was saved
-        file_put_contents($this->path, "{\"id_product\":3}\n{\"id_pro", FILE_APPEND);
+        file_put_contents($this->path, substr((string) gzencode("{\"id_product\":3}\n"), 0, 20), FILE_APPEND);
         $this->writer()->write($this->path, [1], [], $first['lastId'], $first['bytes'], 60, 2);
 
-        $this->assertSame(self::LINES, file_get_contents($this->path));
+        $this->assertSame(self::LINES, $this->unzipped());
     }
 
     public function testRefusesToResumeAFileThatLostLines()
     {
         $this->expectException(\RuntimeException::class);
         $this->writer()->write($this->path, [1], [], 2, 17, 60);
+    }
+
+    public function testHandsOverEachBatchAndStopsWhenTheCallerSaysSo()
+    {
+        $saved = [];
+        $progress = $this->writer()->write($this->path, [1], [], 0, 0, 60, 2, function (array $progress) use (&$saved): bool {
+            $saved[] = $progress;
+
+            return false;
+        });
+
+        $this->assertSame([['lastId' => 3, 'bytes' => filesize($this->path), 'productsWritten' => 2, 'isComplete' => false]], $saved);
+        $this->assertSame($saved[0], $progress);
+    }
+
+    public function testReplacesABrokenCharacterInsteadOfStoppingAtItsProduct()
+    {
+        $reader = $this->createMock(NativeProductReader::class);
+        $reader->method('nextIds')->willReturnOnConsecutiveCalls([1], []);
+        $reader->method('read')->willReturnCallback(function (): \Generator {
+            yield 1 => ['name' => "caf\xE9"];
+        });
+        (new NativeProductJsonlWriter($reader))->write($this->path, [1], [], 0, 0, 60);
+
+        $this->assertSame("{\"name\":\"caf\u{FFFD}\"}\n", $this->unzipped());
+    }
+
+    public function testCountsNoLineInAFileCutInTheMiddleOfOne()
+    {
+        file_put_contents($this->path, gzencode("{\"id_product\":2}\n{\"id_pro"));
+
+        $this->assertSame(0, NativeProductJsonlWriter::countLines($this->path));
+    }
+
+    /** gzdecode() stops after the first member */
+    private function unzipped(): string
+    {
+        return implode('', (array) gzfile($this->path));
     }
 
     /** Products 2, 3 and 7, and 5 deleted between the read of the ids and that of the products */

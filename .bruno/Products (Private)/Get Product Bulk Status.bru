@@ -1,0 +1,19 @@
+meta {
+  name: Get Product Bulk Status
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{base_url}}/module/askdialog/productsexportstatus
+  body: none
+  auth: none
+}
+
+params:query {
+  operationId: 
+}
+
+headers {
+  X-Api-Key: {{api_key_private}}
+}

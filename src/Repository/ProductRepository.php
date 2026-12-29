@@ -283,6 +283,24 @@ class ProductRepository extends AbstractRepository
     }
 
     /**
+     * How many products findIdsAfter() goes through from the first one to the last
+     *
+     * @param int[] $shopIds
+     */
+    public function countInShops(array $shopIds): int
+    {
+        if (empty($shopIds)) {
+            return 0;
+        }
+
+        return (int) $this->selectRows('SELECT COUNT(DISTINCT p.id_product) AS total
+                FROM ' . $this->getPrefix() . 'product p
+                INNER JOIN ' . $this->getPrefix() . 'product_shop ps
+                    ON ps.id_product = p.id_product
+                    AND ps.id_shop IN (' . $this->escapeIds($shopIds) . ')')[0]['total'];
+    }
+
+    /**
      * Native product rows with their manufacturer's name, in id order. Every column is read, since
      * `mpn` only exists from PrestaShop 1.7.7.
      *

@@ -161,6 +161,53 @@ An amount is what the shop's product page shows a visitor from that country who 
 
 A pair has no entry when the shop does not sell the product or the combination, does not serve the country, when PrestaShop gives no price, or when a store's module fails while computing it (PrestaShop's log then says why). `"0.00"` is a real free price. Without `pricingContexts`, `prices` is empty.
 
+### Product Bulk API Endpoints
+
+Exports every product as PrestaShop stores it to one `products.jsonl.gz`, one product per line, and uploads it to Dialog.
+
+#### Start or Resume the Export
+
+```bash
+POST /module/askdialog/productsexport
+Authorization: Token YOUR_PRIVATE_API_KEY
+Content-Type: application/json
+
+{
+  "runId": "0b6f1c1e-52a4-4a1c-9d0e-5f3c7d0f7f11",
+  "attemptId": "5a0f6f5c-3a55-4d5b-8f0a-3a3a0f1d2b22",
+  "pricingContexts": [{"shopId": 1, "country": "FR"}]
+}
+```
+
+- `runId` and `attemptId` (required): UUIDs of Dialog's import run and of its attempt
+- `pricingContexts` (required): The shops and countries to price the products in, 1 to 100 pairs. Anything else answers 400
+
+Response:
+```json
+{
+  "operationId": "3f0c5a9d1b7e42688c1f0a2b4d6e8f90",
+  "status": "interrupted",
+  "progress": 42,
+  "message": "1301 of 3049 products written"
+}
+```
+
+- `in_progress`: A call is working on the export; read its status
+- `interrupted`: The export is unfinished and nothing works on it; send the same request again to resume it
+- `success`: The file is uploaded
+- `failed`: The export is over, `message` says why
+
+The same request always names the same operation and never starts a second export. A request with another `attemptId` replaces the export of the shop.
+
+#### Get the Export Status
+
+```bash
+GET /module/askdialog/productsexportstatus?operationId=3f0c5a9d1b7e42688c1f0a2b4d6e8f90
+Authorization: Token YOUR_PRIVATE_API_KEY
+```
+
+Same response, without working on the export. An operation the shop does not have is `failed`.
+
 ### Export Status API Endpoints
 
 Base URL: `https://your-shop.com/module/askdialog/exportstatus`

@@ -1,0 +1,23 @@
+meta {
+  name: Run Product Bulk
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base_url}}/module/askdialog/productsexport
+  body: json
+  auth: none
+}
+
+headers {
+  X-Api-Key: {{api_key_private}}
+}
+
+body:json {
+  {
+    "runId": "0b6f1c1e-52a4-4a1c-9d0e-5f3c7d0f7f11",
+    "attemptId": "5a0f6f5c-3a55-4d5b-8f0a-3a3a0f1d2b22",
+    "pricingContexts": [{"shopId": 1, "country": "FR"}]
+  }
+}

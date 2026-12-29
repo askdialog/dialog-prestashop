@@ -83,6 +83,12 @@ class NativePriceCalculator
         }
     }
 
+    /** Whether a product can get a price at all: one pair names a shop being read and a country it serves */
+    public function hasContexts(): bool
+    {
+        return !empty($this->countriesByShop);
+    }
+
     /**
      * @param array<int, array<int, int>> $quantitiesByShop id_shop selling the product => id_product_attribute
      *                                                      (0 for the product itself) => quantity it is sold from

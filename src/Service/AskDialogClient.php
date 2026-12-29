@@ -28,6 +28,7 @@ if (!defined('_PS_VERSION_')) {
 
 use Dialog\AskDialog\Helper\Logger;
 use Dialog\AskDialog\Helper\PathHelper;
+use Dialog\AskDialog\Service\Export\ProductBulkRefusedException;
 use Dialog\AskDialog\Service\Http\HttpResponse;
 use Dialog\AskDialog\Service\Http\HttpTransport;
 use Dialog\AskDialog\Service\Http\HttpTransportException;
@@ -41,6 +42,9 @@ class AskDialogClient
 {
     private const VALIDATE_DOMAIN_PATH = '/prestashop/validate-domain';
     private const CATALOG_UPLOAD_URL_PATH = '/prestashop/catalog-upload-url';
+
+    /** Longest upload of the product bulk; its form is valid for an hour */
+    public const PRODUCTS_UPLOAD_SECONDS = 1800;
 
     /**
      * @var HttpTransport HTTP transport (Symfony HttpClient or cURL)
@@ -176,5 +180,61 @@ class AskDialogClient
         Logger::info('[AskDialog] AskDialogClient::uploadFileToS3: Upload complete, status=' . $response->getStatusCode());
 
         return $response;
+    }
+
+    /**
+     * Requests the form to upload the product bulk of an attempt with
+     *
+     * @return array{url: string, fields: array<string, string>}
+     *
+     * @throws ProductBulkRefusedException when Dialog refuses the attempt: asking again would not help
+     * @throws \RuntimeException when Dialog could not answer
+     */
+    public function requestProductsUploadForm(string $runId, string $attemptId): array
+    {
+        $response = $this->httpClient->postJson(self::CATALOG_UPLOAD_URL_PATH, [
+            'fileType' => 'catalog',
+            'runId' => $runId,
+            'attemptId' => $attemptId,
+        ]);
+
+        $status = $response->getStatusCode();
+        if ($status === 408 || $status === 429 || $status >= 500) {
+            throw new \RuntimeException('Dialog answered HTTP ' . $status . ' to the upload form request');
+        }
+        if ($status < 200 || $status > 299) {
+            throw new ProductBulkRefusedException('Dialog refused the upload: HTTP ' . $status . ' ' . $response->getContent());
+        }
+
+        $form = json_decode($response->getContent(), true)['productsUploadUrl'] ?? null;
+        if (!isset($form['url'], $form['fields']) || !is_string($form['url']) || !is_array($form['fields'])) {
+            throw new ProductBulkRefusedException('Dialog answered no upload form for the products');
+        }
+
+        return $form;
+    }
+
+    /**
+     * Uploads the product bulk, read from the disk as it goes: it can be larger than the memory limit
+     *
+     * @param array<string, string> $fields signed fields of the form
+     *
+     * @throws HttpTransportException
+     */
+    public function uploadProducts(string $url, array $fields, string $path): HttpResponse
+    {
+        $transport = new HttpTransport([
+            'timeout' => 30,
+            'max_duration' => self::PRODUCTS_UPLOAD_SECONDS,
+            'stream_files' => true,
+        ]);
+
+        return $transport->postMultipart(
+            $url,
+            ['Content-Type' => 'application/gzip'] + $fields,
+            $path,
+            'products.jsonl.gz',
+            'application/gzip'
+        );
     }
 }

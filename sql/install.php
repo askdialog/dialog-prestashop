@@ -62,6 +62,7 @@ $sql[] = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'askdialog_export_state`
 
 $sql[] = Dialog\AskDialog\Repository\CartVisitorRepository::createTableSql();
 $sql[] = Dialog\AskDialog\Repository\CartOriginRepository::createTableSql();
+$sql[] = Dialog\AskDialog\Repository\ProductBulkRepository::createTableSql();
 
 foreach ($sql as $query) {
     if (!Db::getInstance()->execute($query)) {

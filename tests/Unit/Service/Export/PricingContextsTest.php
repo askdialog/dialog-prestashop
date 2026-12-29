@@ -56,4 +56,38 @@ class PricingContextsTest extends TestCase
             'too many' => [implode(',', array_fill(0, PricingContexts::MAX_PAIRS + 1, '1:FR'))],
         ];
     }
+
+    public function testReadsTheListOfTheBulkRequest()
+    {
+        $this->assertSame(
+            [['shopId' => 1, 'country' => 'FR'], ['shopId' => 2, 'country' => 'FR']],
+            PricingContexts::fromList([['shopId' => 1, 'country' => 'FR', 'extra' => true], ['shopId' => 2, 'country' => 'FR']])
+        );
+    }
+
+    /**
+     * @dataProvider malformedLists
+     *
+     * @param mixed $list
+     */
+    public function testRefusesAListThatWouldExportNoPrice($list)
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        PricingContexts::fromList($list);
+    }
+
+    public static function malformedLists(): array
+    {
+        return [
+            'missing' => [null],
+            'empty' => [[]],
+            'not a list' => ['1:FR'],
+            'one pair, not in a list' => [['shopId' => 1, 'country' => 'FR']],
+            'no country' => [[['shopId' => 1]]],
+            'shop id as text' => [[['shopId' => '1', 'country' => 'FR']]],
+            'lower case' => [[['shopId' => 1, 'country' => 'fr']]],
+            'two pairs in one' => [[['shopId' => 1, 'country' => 'FR,2:DE']]],
+            'too many' => [array_fill(0, PricingContexts::MAX_PAIRS + 1, ['shopId' => 1, 'country' => 'FR'])],
+        ];
+    }
 }

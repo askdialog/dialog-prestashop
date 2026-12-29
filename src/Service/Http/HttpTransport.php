@@ -62,8 +62,11 @@ class HttpTransport
     /** @var float Cap on the whole transfer in seconds, 0 for none */
     private $maxDuration;
 
+    /** @var bool Whether an uploaded file is read as it is sent, never held in memory */
+    private $isStreamingFiles;
+
     /**
-     * @param array $options base_uri, headers, timeout, max_duration
+     * @param array $options base_uri, headers, timeout, max_duration, stream_files
      */
     public function __construct(array $options = [])
     {
@@ -73,6 +76,7 @@ class HttpTransport
             : [];
         $this->timeout = isset($options['timeout']) ? (int) $options['timeout'] : self::DEFAULT_TIMEOUT;
         $this->maxDuration = isset($options['max_duration']) ? (float) $options['max_duration'] : 0.0;
+        $this->isStreamingFiles = !empty($options['stream_files']);
     }
 
     /**
@@ -145,7 +149,8 @@ class HttpTransport
 
         $url = $this->resolveUrl($path);
 
-        if (self::hasSymfonyHttpClient() && self::hasSymfonyMime()) {
+        // The Symfony path builds the whole body in memory; cURL reads the file from the disk
+        if (!$this->isStreamingFiles && self::hasSymfonyHttpClient() && self::hasSymfonyMime()) {
             return $this->symfonyPostMultipart($url, $fields, $filePath, $filename, $fileContentType);
         }
 
