@@ -40,7 +40,8 @@ use Dialog\AskDialog\Repository\TagRepository;
  * single product read, so both return the same record under the same shops.
  *
  * Rows are read for the whole batch, never per product; the default categories' slugs and the
- * stock take one query per shop.
+ * stock take one query per shop. Prices are computed product by product, as each is handed over,
+ * so a batch never holds those of all its products.
  */
 class NativeProductReader
 {
@@ -98,10 +99,11 @@ class NativeProductReader
      *
      * @param int[] $productIds
      * @param int[] $shopIds
+     * @param array<int, array{shopId: int, country: string}> $pricingContexts pairs to price the products in
      *
      * @return \Generator<int, array<string, mixed>> id_product => record
      */
-    public function read(array $productIds, array $shopIds): \Generator
+    public function read(array $productIds, array $shopIds, array $pricingContexts): \Generator
     {
         if (empty($productIds) || empty($shopIds)) {
             return;
@@ -126,6 +128,7 @@ class NativeProductReader
         $protocol = \Configuration::get('PS_SSL_ENABLED') ? 'https://' : 'http://';
         $link = new \Link($protocol, $protocol);
         $recordBuilder = new NativeProductRecordBuilder($this->locales());
+        $priceCalculator = new NativePriceCalculator($pricingContexts, $shopIds);
 
         foreach ($products as $id => $product) {
             if (!isset($shopRows[$id])) {
@@ -137,6 +140,10 @@ class NativeProductReader
             usort($productCategories, function (array $a, array $b): int {
                 return (int) $a['id_category'] <=> (int) $b['id_category'];
             });
+            $prices = $priceCalculator->pricesOf(
+                (int) $id,
+                $this->soldQuantities($shopRows[$id], $combinations[$id] ?? [], $combinationShops)
+            );
 
             yield (int) $id => $recordBuilder->build($product, [
                 'shops' => $shopRows[$id],
@@ -145,19 +152,50 @@ class NativeProductReader
                 'features' => $features[$id] ?? [],
                 'tags' => $tags[$id] ?? [],
                 'options' => $options[$id] ?? [],
-                'combinations' => array_map(function (array $combination) use ($combinationShops, $combinationAttributes, $combinationImages): array {
+                'combinations' => array_map(function (array $combination) use ($combinationShops, $combinationAttributes, $combinationImages, $prices): array {
                     $idCombination = $combination['id_product_attribute'];
 
                     return [
                         'shops' => $combinationShops[$idCombination] ?? [],
                         'attributes' => $combinationAttributes[$idCombination] ?? [],
                         'images' => $combinationImages[$idCombination] ?? [],
+                        'prices' => $prices[$idCombination] ?? [],
                     ] + $combination;
                 }, $combinations[$id] ?? []),
                 'images' => $this->withImageUrls($link, (int) $id, $images[$id] ?? [], $translations[$id] ?? []),
                 'stock' => $this->stockRows($shopRows[$id], $stock[$id] ?? []),
+                'prices' => $prices[0] ?? [],
             ]);
         }
+    }
+
+    /**
+     * What each shop sells of the product, for the shops where it is active: its combinations
+     * there, or the product itself (0) when it has none anywhere, with their minimal quantity
+     *
+     * @param array<int, array<int, array<string, mixed>>> $combinationShops
+     *
+     * @return array<int, array<int, int>> id_shop => id_product_attribute => quantity
+     */
+    private function soldQuantities(array $shopRows, array $combinations, array $combinationShops): array
+    {
+        $quantities = [];
+        foreach ($shopRows as $row) {
+            if ($row['active']) {
+                $quantities[(int) $row['id_shop']] = empty($combinations) ? [0 => max(1, (int) $row['minimal_quantity'])] : [];
+            }
+        }
+
+        foreach ($combinations as $combination) {
+            $idCombination = (int) $combination['id_product_attribute'];
+            foreach ($combinationShops[$idCombination] ?? [] as $row) {
+                if (isset($quantities[(int) $row['id_shop']])) {
+                    $quantities[(int) $row['id_shop']][$idCombination] = max(1, (int) $row['minimal_quantity']);
+                }
+            }
+        }
+
+        return $quantities;
     }
 
     /** @return array<int, string> id_lang => locale, as the historical export writes it */

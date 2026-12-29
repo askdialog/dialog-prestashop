@@ -25,13 +25,15 @@ if (!defined('_PS_VERSION_')) {
 
 use Dialog\AskDialog\Helper\Logger;
 use Dialog\AskDialog\Service\Export\NativeProductReader;
+use Dialog\AskDialog\Service\Export\PricingContexts;
 use Dialog\AskDialog\Traits\ApiKeyAuthTrait;
 use Dialog\AskDialog\Traits\JsonResponseTrait;
 
 /**
  * Class AskDialogProductsModuleFrontController
  *
- * One product as a native record, the same as its line in the product bulk: GET products?id=42
+ * One product as a native record, the same as its line in the product bulk for the same pricing
+ * contexts: GET products?id=42&pricingContexts=1:FR,2:FR
  */
 class AskDialogProductsModuleFrontController extends ModuleFrontController
 {
@@ -59,8 +61,18 @@ class AskDialogProductsModuleFrontController extends ModuleFrontController
             $this->sendJsonResponse(['error' => 'id must be a product id'], 400);
         }
 
+        $pricingContexts = Tools::getValue('pricingContexts', null);
         try {
-            $record = (new NativeProductReader())->read([(int) $id], NativeProductReader::shopScope())->current();
+            if ($pricingContexts !== null && !is_string($pricingContexts)) {
+                throw new InvalidArgumentException('pricingContexts must be shop:country pairs, as 1:FR,2:FR');
+            }
+            $pricingContexts = $pricingContexts === null ? [] : PricingContexts::fromQuery($pricingContexts);
+        } catch (InvalidArgumentException $e) {
+            $this->sendJsonResponse(['error' => $e->getMessage()], 400);
+        }
+
+        try {
+            $record = (new NativeProductReader())->read([(int) $id], NativeProductReader::shopScope(), $pricingContexts)->current();
         } catch (Throwable $e) {
             Logger::log('[AskDialog] Products: product ' . $id . ' read failed - ' . $e->getMessage(), 3);
             $this->sendJsonResponse(['error' => 'Product could not be read'], 500);

@@ -53,8 +53,9 @@ class NativeProductRecordBuilder
      * @param array<string, mixed> $product native row, with `manufacturer_name`
      * @param array<string, array<int, array<string, mixed>>> $rows the product's rows by kind: `shops`,
      *                                                              `categories`, `translations` and `images` (both with their `url`), `features`, `tags`,
-     *                                                              `options`, `combinations` (each with its `shops`, `attributes` and `images` rows) and
-     *                                                              `stock` (each with its `id_shop` and `allows_orders`)
+     *                                                              `options`, `combinations` (each with its `shops`, `attributes`, `images` and `prices`
+     *                                                              rows), `stock` (each with its `id_shop` and `allows_orders`) and `prices`, those of
+     *                                                              a product without combinations
      *
      * @return array<string, mixed>
      */
@@ -79,7 +80,7 @@ class NativeProductRecordBuilder
             'stock_available' => array_map([$this, 'stock'], $rows['stock']),
         ];
         if (empty($record['combinations'])) {
-            $record['prices'] = [];
+            $record['prices'] = array_map([$this, 'price'], $rows['prices']);
         }
 
         return $record;
@@ -191,7 +192,19 @@ class NativeProductRecordBuilder
                     'id_attribute' => (int) $attribute['id_attribute'],
                 ];
             }, $row['attributes']),
-            'prices' => [],
+            'prices' => array_map([$this, 'price'], $row['prices']),
+        ];
+    }
+
+    /** One requested shop and country pair, its amounts written with the currency's own decimals */
+    private function price(array $row): array
+    {
+        return [
+            'shopId' => $row['shopId'],
+            'country' => $row['country'],
+            'currency' => $row['currency'],
+            'price' => number_format($row['price'], $row['precision'], '.', ''),
+            'regularPrice' => $row['regularPrice'] === null ? null : number_format($row['regularPrice'], $row['precision'], '.', ''),
         ];
     }
 

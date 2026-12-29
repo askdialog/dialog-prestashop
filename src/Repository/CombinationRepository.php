@@ -254,7 +254,7 @@ class CombinationRepository extends AbstractRepository
     }
 
     /**
-     * Shops each combination is associated with
+     * Shops each combination is associated with, and its minimal quantity there
      *
      * @param int[] $productIds
      * @param int[] $shopIds
@@ -263,7 +263,7 @@ class CombinationRepository extends AbstractRepository
      */
     public function findShopRowsByProductIds(array $productIds, array $shopIds): array
     {
-        return $this->groupBy($this->selectRows('SELECT pas.id_product_attribute, pas.id_shop
+        return $this->groupBy($this->selectRows('SELECT pas.id_product_attribute, pas.id_shop, pas.minimal_quantity
                 FROM ' . $this->getPrefix() . 'product_attribute pa
                 INNER JOIN ' . $this->getPrefix() . 'product_attribute_shop pas
                     ON pas.id_product_attribute = pa.id_product_attribute

@@ -37,6 +37,7 @@ class NativeProductRecordBuilderTest extends TestCase
         'combinations' => [],
         'images' => [],
         'stock' => [],
+        'prices' => [],
     ];
 
     /** The line the ticket's contract shares with dialog-ecom, with its `locale` as PrestaShop stores it */
@@ -72,6 +73,25 @@ class NativeProductRecordBuilderTest extends TestCase
         $this->assertSame([], $simple['prices']);
 
         $this->assertArrayNotHasKey('prices', $this->build([], ['combinations' => [$this->combination([])]]));
+    }
+
+    /** The amounts of the contract, for two shops sharing a country, and those of a currency without decimals */
+    public function testWritesPricesAsDecimalStrings()
+    {
+        $euros = ['country' => 'FR', 'currency' => 'EUR', 'precision' => 2];
+        $record = $this->build([], ['prices' => [
+            $euros + ['shopId' => 1, 'price' => 89.0, 'regularPrice' => 99.0],
+            $euros + ['shopId' => 2, 'price' => 1105.0, 'regularPrice' => null],
+            $euros + ['shopId' => 3, 'price' => 0.0, 'regularPrice' => 12.5],
+            ['shopId' => 4, 'country' => 'JP', 'currency' => 'JPY', 'precision' => 0, 'price' => 1200.0, 'regularPrice' => null],
+        ]]);
+
+        $this->assertSame([
+            ['shopId' => 1, 'country' => 'FR', 'currency' => 'EUR', 'price' => '89.00', 'regularPrice' => '99.00'],
+            ['shopId' => 2, 'country' => 'FR', 'currency' => 'EUR', 'price' => '1105.00', 'regularPrice' => null],
+            ['shopId' => 3, 'country' => 'FR', 'currency' => 'EUR', 'price' => '0.00', 'regularPrice' => '12.50'],
+            ['shopId' => 4, 'country' => 'JP', 'currency' => 'JPY', 'price' => '1200', 'regularPrice' => null],
+        ], $record['prices']);
     }
 
     public function testKeepsZerosAndMissingValuesApart()
@@ -155,7 +175,7 @@ class NativeProductRecordBuilderTest extends TestCase
 
     private function combination(array $values): array
     {
-        return $values + ['id_product_attribute' => '1', 'shops' => [], 'attributes' => [], 'images' => []];
+        return $values + ['id_product_attribute' => '1', 'shops' => [], 'attributes' => [], 'images' => [], 'prices' => []];
     }
 
     private function stock(array $values): array

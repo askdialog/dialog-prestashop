@@ -133,6 +133,34 @@ Response:
 
 A default comes from the shop, else its shop group, else the global configuration, and is `null` when none sets it. A shop without countries, currencies or languages has an empty list. A country served by several shops is listed in each of them.
 
+### Products API Endpoint
+
+#### Get Product
+
+Returns one product as PrestaShop stores it, the same as its line in the product bulk, or 404 when no shop carries it.
+
+```bash
+GET /module/askdialog/products?id=42&pricingContexts=1:FR,2:FR
+Authorization: Token YOUR_PRIVATE_API_KEY
+```
+
+Parameters:
+- `id` (required): Product ID
+- `pricingContexts` (optional): The shops and countries to price the product in, as `shop:country` pairs separated by commas: a shop ID, then two upper-case letters. 100 pairs at most; anything else answers 400
+
+`prices` is on each combination, or on the product when it has none:
+
+```json
+[
+  {"shopId": 1, "country": "FR", "currency": "EUR", "price": "89.00", "regularPrice": "99.00"},
+  {"shopId": 2, "country": "FR", "currency": "EUR", "price": "105.00", "regularPrice": null}
+]
+```
+
+An amount is what the shop's product page shows a visitor from that country who is not logged in, in the shop's default currency: discounts, taxes and tax display included, at the product's minimal quantity. `regularPrice` is the same price without the reduction, and `null` when no reduction lowers it: a fixed specific price or a customer group's discount is already the price, so it gives none.
+
+A pair has no entry when the shop does not sell the product or the combination, does not serve the country, when PrestaShop gives no price, or when a store's module fails while computing it (PrestaShop's log then says why). `"0.00"` is a real free price. Without `pricingContexts`, `prices` is empty.
+
 ### Export Status API Endpoints
 
 Base URL: `https://your-shop.com/module/askdialog/exportstatus`

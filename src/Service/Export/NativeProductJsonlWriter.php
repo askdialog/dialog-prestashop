@@ -52,6 +52,7 @@ class NativeProductJsonlWriter
      *
      * @param string $path file to write, created when missing
      * @param int[] $shopIds
+     * @param array<int, array{shopId: int, country: string}> $pricingContexts the same pairs on every call of a run
      * @param int $afterId `lastId` of the previous call, 0 to start
      * @param int $bytes `bytes` of the previous call, 0 to start
      * @param int $timeLimit seconds
@@ -61,7 +62,7 @@ class NativeProductJsonlWriter
      * @throws \InvalidArgumentException for a batch of no product, which would pass for an empty catalogue
      * @throws \RuntimeException when the file cannot be written, or is shorter than `$bytes`
      */
-    public function write(string $path, array $shopIds, int $afterId, int $bytes, int $timeLimit, int $batchSize = self::DEFAULT_BATCH_SIZE): array
+    public function write(string $path, array $shopIds, array $pricingContexts, int $afterId, int $bytes, int $timeLimit, int $batchSize = self::DEFAULT_BATCH_SIZE): array
     {
         if ($batchSize < 1) {
             throw new \InvalidArgumentException('A batch holds at least one product, got ' . $batchSize);
@@ -73,7 +74,7 @@ class NativeProductJsonlWriter
 
         try {
             while ($ids = $this->reader->nextIds($shopIds, $afterId, $batchSize)) {
-                foreach ($this->reader->read($ids, $shopIds) as $idProduct => $record) {
+                foreach ($this->reader->read($ids, $shopIds, $pricingContexts) as $idProduct => $record) {
                     $bytes += $this->writeLine($file, $idProduct, $record);
                     $afterId = $idProduct;
                     ++$written;

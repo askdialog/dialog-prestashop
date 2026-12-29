@@ -44,7 +44,7 @@ class NativeProductJsonlWriterTest extends TestCase
 
     public function testWritesOneLinePerProductAcrossBatches()
     {
-        $progress = $this->writer()->write($this->path, [1], 0, 0, 60, 2);
+        $progress = $this->writer()->write($this->path, [1], [], 0, 0, 60, 2);
 
         $this->assertSame(self::LINES, file_get_contents($this->path));
         $this->assertSame(['lastId' => 7, 'bytes' => strlen(self::LINES), 'productsWritten' => 3, 'isComplete' => true], $progress);
@@ -52,12 +52,12 @@ class NativeProductJsonlWriterTest extends TestCase
 
     public function testResumesOutOfTimeWithoutRepeatingTheLinesOfACallThatDied()
     {
-        $first = $this->writer()->write($this->path, [1], 0, 0, 0, 2);
+        $first = $this->writer()->write($this->path, [1], [], 0, 0, 0, 2);
         $this->assertSame(['lastId' => 2, 'bytes' => 17, 'productsWritten' => 1, 'isComplete' => false], $first);
 
         // Written by a call that died before its progress was saved
         file_put_contents($this->path, "{\"id_product\":3}\n{\"id_pro", FILE_APPEND);
-        $this->writer()->write($this->path, [1], $first['lastId'], $first['bytes'], 60, 2);
+        $this->writer()->write($this->path, [1], [], $first['lastId'], $first['bytes'], 60, 2);
 
         $this->assertSame(self::LINES, file_get_contents($this->path));
     }
@@ -65,7 +65,7 @@ class NativeProductJsonlWriterTest extends TestCase
     public function testRefusesToResumeAFileThatLostLines()
     {
         $this->expectException(\RuntimeException::class);
-        $this->writer()->write($this->path, [1], 2, 17, 60);
+        $this->writer()->write($this->path, [1], [], 2, 17, 60);
     }
 
     /** Products 2, 3 and 7, and 5 deleted between the read of the ids and that of the products */
