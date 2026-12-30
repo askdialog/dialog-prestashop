@@ -35,12 +35,11 @@ use Dialog\AskDialog\Repository\ShopRepository;
 use Dialog\AskDialog\Service\AskDialogClient;
 
 /**
- * The product bulk Dialog asks for: every native product in one products.jsonl.gz, sent to S3.
+ * The product bulk: every native product in one products.jsonl.gz, sent to S3 for Dialog.
  *
  * No host is sure to let PHP work in the background, so the requests carry the work: each call to
- * run() works for a bounded time, saves its progress after every batch and answers `interrupted`,
- * and Dialog calls again. One process per shop works at a time, under a file lock; a call that
- * finds it held answers `in_progress` and does nothing.
+ * run() works for a bounded time, saves its progress after every batch and answers `interrupted`.
+ * Dialog calls again to go on, for as long as it wants to, or cancels.
  */
 class ProductBulkExport
 {
@@ -54,11 +53,8 @@ class ProductBulkExport
     private const WRITING_TIME_LIMIT = 120;
     private const UPLOAD_TIME_LIMIT = AskDialogClient::PRODUCTS_UPLOAD_SECONDS + 60;
 
-    /**
-     * Products per batch, by the number of calls in a row that ended without saving anything, most
-     * often killed for the memory or the time a batch took. After the last one the export fails.
-     */
-    private const BATCH_SIZES = [25, 5, 1, 1];
+    /** Products per batch, fewer when they have many combinations */
+    private const BATCH_SIZE = 25;
 
     /** What Dialog's upload form accepts */
     private const MAX_UPLOAD_BYTES = 500000000;
@@ -80,264 +76,255 @@ class ProductBulkExport
         $this->client = $client;
     }
 
+    /** @param mixed $value */
+    public static function isExportId($value): bool
+    {
+        return is_string($value) && preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/D', $value) === 1;
+    }
+
     /**
-     * Starts the operation, or takes it further. The same values always name the same operation;
-     * any other ones replace it.
+     * Starts the export, or takes it further
      *
-     * @param int $idShop shop the operation belongs to
      * @param int[] $shopIds shops whose products are exported
      * @param array<int, array{shopId: int, country: string}> $pricingContexts
      *
-     * @return array{operationId: string, status: string, progress: int, message: string}
+     * @return array{0: int, 1: array<string, mixed>} HTTP status and body of the answer
      */
-    public function run(int $idShop, array $shopIds, string $runId, string $attemptId, array $pricingContexts): array
+    public function run(int $idShop, array $shopIds, string $exportId, array $pricingContexts): array
     {
         $startedAt = microtime(true);
-        $operationId = substr(hash('sha256', json_encode([$idShop, $runId, $attemptId, $pricingContexts])), 0, 32);
 
-        // One request at a time decides which operation is the shop's: two that overlap could end each other
+        // Two requests that overlap must not both find the shop free
         $turn = FileLock::acquire($this->lockPath($idShop, 'start'), true);
         try {
             $this->repository->createMissingTable();
-            $operation = $this->repository->find($idShop, $operationId);
-            if ($operation === null) {
-                $total = $this->productRepository->countInShops($shopIds);
-                $this->repository->create($idShop, $operationId, $runId, $attemptId, $pricingContexts, $total);
-                $operation = $this->get($idShop, $operationId);
+            $export = $this->repository->find($idShop, $exportId);
+            if ($export === null) {
+                $current = $this->repository->findInProgress($idShop);
+                if ($current !== null) {
+                    return [409, ['error' => 'Another export is in progress', 'exportId' => $current]];
+                }
+                $this->repository->create($idShop, $exportId, $pricingContexts, $this->productRepository->countInShops($shopIds));
+                $export = $this->get($idShop, $exportId);
             }
-            if ($operation['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
-                return $this->answer($operation, false);
-            }
-            $this->repository->replaceOthers($idShop, $operationId);
         } finally {
             $turn->release();
         }
-
-        $lock = FileLock::acquire($this->lockPath($idShop));
-        if ($lock === null) {
-            return $this->answer($operation, true);
+        if ($export['pricing_contexts'] !== $pricingContexts) {
+            return [400, ['error' => 'This export was started with other pricingContexts']];
+        }
+        if ($export['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
+            return [200, $this->answer($export, false)];
         }
 
+        $lock = FileLock::acquire($this->lockPath($idShop, 'work'));
+        if ($lock === null) {
+            return [200, $this->answer($export, true)];
+        }
         try {
             // Read again: the call that held the lock may have moved it since
-            $operation = $this->get($idShop, $operationId);
-            if ($operation['status'] === ProductBulkRepository::STATUS_IN_PROGRESS) {
-                $this->advance($operation, $shopIds, $startedAt);
+            $this->work($this->get($idShop, $exportId), $shopIds, $startedAt);
+
+            $export = $this->get($idShop, $exportId);
+            if ($export['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
+                $this->deleteFile($this->filePath($export));
             }
 
-            return $this->answer($this->get($idShop, $operationId), false);
+            return [200, $this->answer($export, false)];
         } finally {
             $lock->release();
         }
     }
 
     /**
-     * Where the operation stands, without working on it
+     * Where the export stands, without working on it
      *
-     * @return array{operationId: string, status: string, progress: int|null, message: string}
+     * @return array<string, mixed>|null null when the shop has no such export
      */
-    public function status(int $idShop, string $operationId): array
+    public function status(int $idShop, string $exportId): ?array
     {
-        $lock = FileLock::acquire($this->lockPath($idShop));
+        $lock = FileLock::acquire($this->lockPath($idShop, 'work'));
         if ($lock !== null) {
             $lock->release();
         }
+        $export = $this->repository->find($idShop, $exportId);
 
-        $operation = $this->repository->find($idShop, $operationId);
-        if ($operation === null) {
-            return [
-                'operationId' => $operationId,
-                'status' => ProductBulkRepository::STATUS_FAILED,
-                'progress' => null,
-                'message' => 'This shop has no such operation',
-            ];
-        }
-
-        return $this->answer($operation, $lock === null);
+        return $export === null ? null : $this->answer($export, $lock === null);
     }
 
     /**
-     * Works on the operation for one call. Any error is a failure of this call, which the next one
-     * tries again with a smaller batch, until BATCH_SIZES runs out.
+     * Ends the export, unless it already did. A call that writes it stops at its next batch; one
+     * that is sending the file to S3 is not stopped, and the export stays canceled.
+     *
+     * @return array<string, mixed>|null null when the shop has no such export
      */
-    private function advance(array $operation, array $shopIds, float $startedAt): void
+    public function cancel(int $idShop, string $exportId): ?array
     {
-        $operationId = $operation['operation_id'];
+        $export = $this->repository->find($idShop, $exportId);
+        if ($export === null) {
+            return null;
+        }
+        $this->repository->save($exportId, ['status' => ProductBulkRepository::STATUS_CANCELED, 'message' => null]);
+        $export = $this->get($idShop, $exportId);
+        if ($export['status'] === ProductBulkRepository::STATUS_CANCELED) {
+            $this->deleteFile($this->filePath($export));
+        }
+
+        return $this->answer($export, false);
+    }
+
+    /** Works on the export for one call. An error ends the call, not the export: Dialog decides what to do next. */
+    private function work(array $export, array $shopIds, float $startedAt): void
+    {
         try {
             // Dialog may give up on a call that is still useful
             ignore_user_abort(true);
             $this->allowSeconds(self::WRITING_TIME_LIMIT);
-            $this->cleanFiles($operation);
+            PathHelper::cleanTmpFiles();
 
-            if (!$operation['is_written']) {
-                $this->beginTry($operation);
-                $this->writeProducts($operation, $shopIds, $startedAt);
-                $operation = $this->get($operation['id_shop'], $operationId);
+            if (!$this->repository->save($export['export_id'], ['message' => null]) || !$this->hasEveryContext($export, $shopIds)) {
+                return;
             }
-            if ($operation['is_written'] && microtime(true) - $startedAt <= self::LATEST_UPLOAD_START) {
-                $this->beginTry($operation);
-                $this->upload($operation);
+            if (!$export['is_written'] && !$this->write($export, $shopIds, $startedAt)) {
+                return;
             }
-        } catch (ProductBulkRefusedException $e) {
-            $this->fail($operation, $e->getMessage());
+            if (microtime(true) - $startedAt <= self::LATEST_UPLOAD_START) {
+                $this->upload($this->get($export['id_shop'], $export['export_id']));
+            }
         } catch (\Throwable $e) {
-            Logger::log('[AskDialog] Product bulk ' . $operationId . ': ' . $e->getMessage(), 3);
-            $operation = $this->get($operation['id_shop'], $operationId);
-            $message = $this->publicMessage($e, $operation);
-            if ($operation['failures'] >= count(self::BATCH_SIZES)) {
-                $this->fail($operation, $message);
-            } else {
-                $this->repository->save($operationId, ['message' => $message]);
+            // Its text can hold a path of the server or a query: it stays in the shop
+            Logger::log('[AskDialog] Product bulk ' . $export['export_id'] . ': ' . $e->getMessage(), 3);
+            $this->repository->save($export['export_id'], ['message' => 'The last call ended on an error, see the logs of the module']);
+        }
+    }
+
+    /**
+     * Without one of its contexts, the catalogue would tell Dialog to remove the offers of that context
+     */
+    private function hasEveryContext(array $export, array $shopIds): bool
+    {
+        $served = $this->shopRepository->findCountriesByShop();
+        foreach ($export['pricing_contexts'] as $context) {
+            $idShop = $context['shopId'];
+            if (!in_array($idShop, $shopIds, true) || !in_array($context['country'], array_column($served[$idShop] ?? [], 'iso_code'), true)) {
+                return $this->fail($export, 'Shop ' . $idShop . ' does not serve ' . $context['country']);
             }
         }
 
-        $operation = $this->get($operation['id_shop'], $operationId);
-        if ($operation['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
-            $this->deleteFile($this->filePath($operation));
-        }
+        return true;
     }
 
-    /**
-     * What Dialog may read of an error: the others can hold a path of the server or a query
-     */
-    private function publicMessage(\Throwable $error, array $operation): string
+    /** @return bool whether the file is complete */
+    private function write(array $export, array $shopIds, float $startedAt): bool
     {
-        if ($error instanceof ProductBulkUploadException) {
-            return $error->getMessage();
-        }
-
-        return ($operation['is_written'] ? 'The upload failed' : 'The products after ' . $operation['last_id'] . ' could not be written')
-            . ', see the logs of the module';
-    }
-
-    /**
-     * Counts the try before it starts, since a call that runs out of memory or time cannot say so
-     */
-    private function beginTry(array $operation): void
-    {
-        if ($operation['failures'] >= count(self::BATCH_SIZES)) {
-            throw new ProductBulkRefusedException($operation['message'] ?? ($operation['is_written']
-                ? 'The server stopped every call before its upload ended'
-                : 'The server stopped every call on the products after ' . $operation['last_id'] . ', at their memory or time limit'));
-        }
-        $this->repository->save($operation['operation_id'], ['failures' => $operation['failures'] + 1]);
-    }
-
-    private function writeProducts(array $operation, array $shopIds, float $startedAt): void
-    {
-        // Priced nowhere, every product would read as "remove the offers" on Dialog's side
-        if (!(new NativePriceCalculator($operation['pricing_contexts'], $shopIds, $this->shopRepository))->hasContexts()) {
-            throw new ProductBulkRefusedException('No requested pricing context is a shop of this install and a country it serves');
+        $path = $this->filePath($export);
+        if ($this->sizeOf($path) < $export['bytes']) {
+            return $this->fail($export, 'The products already written are gone');
         }
 
         $progress = $this->writer->write(
-            $this->filePath($operation),
+            $path,
             $shopIds,
-            $operation['pricing_contexts'],
-            $operation['last_id'],
-            $operation['bytes'],
+            $export['pricing_contexts'],
+            $export['last_id'],
+            $export['bytes'],
             (int) ceil($startedAt + $this->writingSeconds() - microtime(true)),
-            self::BATCH_SIZES[$operation['failures']],
-            function (array $progress) use ($operation): bool {
-                // Before the save: a call killed in between would leave a file nothing checks again
+            self::BATCH_SIZE,
+            function (array $progress) use ($export, $shopIds): bool {
+                // Before the save, so that no batch over the limit or short of a price is ever resumed from
                 if ($progress['bytes'] > self::MAX_UPLOAD_BYTES) {
-                    throw new ProductBulkRefusedException('The file is over the 500 MB Dialog accepts');
+                    return $this->fail($export, 'The file is over the 500 MB Dialog accepts');
                 }
 
-                return $this->repository->save($operation['operation_id'], [
-                    'products' => $operation['products'] + $progress['productsWritten'],
+                return $this->hasEveryContext($export, $shopIds) && $this->repository->save($export['export_id'], [
+                    'products' => $export['products'] + $progress['productsWritten'],
                     'last_id' => $progress['lastId'],
                     'bytes' => $progress['bytes'],
-                    'failures' => 0,
-                    'message' => null,
                 ]);
             }
         );
-        if ($progress['isComplete']) {
-            $this->repository->save($operation['operation_id'], ['is_written' => 1, 'failures' => 0]);
-        }
+
+        return $progress['isComplete'] && $this->repository->save($export['export_id'], ['is_written' => 1]);
     }
 
     /**
-     * Dialog takes any file at the key as the whole catalogue, so this one is read back first
+     * Dialog takes the file as the whole catalogue, so it is read back first
      */
-    private function upload(array $operation): void
+    private function upload(array $export): void
     {
-        $path = $this->filePath($operation);
+        $path = $this->filePath($export);
         $this->allowSeconds(self::UPLOAD_TIME_LIMIT);
         $client = $this->client ?? new AskDialogClient();
         try {
-            $this->checkFile($path, $operation);
-            $form = $client->requestProductsUploadForm($operation['run_id'], $operation['attempt_id']);
+            $isWhole = $export['products'] > 0
+                && $this->sizeOf($path) === $export['bytes']
+                && NativeProductJsonlWriter::countLines($path) === $export['products'];
+            $response = $isWhole ? $client->requestProductsUploadForm($export['export_id']) : null;
         } finally {
             $this->repository->reconnect();
         }
-        // Both take a while on a large catalogue or a slow network: another attempt may have come since
-        if ($this->get($operation['id_shop'], $operation['operation_id'])['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
+        if ($response === null) {
+            $this->fail($export, $export['products'] === 0 ? 'The shop has no product to export' : 'The file does not hold the products written');
+
             return;
         }
+
+        $form = json_decode($response->getContent(), true)['productsUploadUrl'] ?? null;
+        $isInProgress = $this->repository->save($export['export_id'], [
+            'message' => isset($form['url'], $form['fields']) ? null : 'Dialog gave no upload form: HTTP ' . $response->getStatusCode(),
+        ]);
+        if (!$isInProgress || !isset($form['url'], $form['fields'])) {
+            return;
+        }
+
         try {
             $status = $client->uploadProducts($form['url'], $form['fields'], $path)->getStatusCode();
         } finally {
             $this->repository->reconnect();
         }
-        if ($status < 200 || $status > 299) {
-            throw new ProductBulkUploadException('S3 answered HTTP ' . $status . ' to the upload');
-        }
-
-        $this->repository->save($operation['operation_id'], ['status' => ProductBulkRepository::STATUS_SUCCESS, 'message' => null]);
+        $this->repository->save($export['export_id'], $status >= 200 && $status <= 299
+            ? ['status' => ProductBulkRepository::STATUS_SUCCESS]
+            : ['message' => 'S3 answered HTTP ' . $status . ' to the upload']);
     }
 
-    private function checkFile(string $path, array $operation): void
+    /** @return bool always false, for the callers that stop there */
+    private function fail(array $export, string $message): bool
     {
-        if ($operation['products'] === 0) {
-            throw new ProductBulkRefusedException('The shop has no product to export');
-        }
+        $this->repository->save($export['export_id'], ['status' => ProductBulkRepository::STATUS_FAILED, 'message' => $message]);
 
-        clearstatcache(true, $path);
-        $size = is_file($path) ? filesize($path) : 0;
-        $lines = $size === $operation['bytes'] ? NativeProductJsonlWriter::countLines($path) : 0;
-        if ($lines !== $operation['products']) {
-            throw new ProductBulkRefusedException('The file does not hold the ' . $operation['products'] . ' products written');
-        }
+        return false;
     }
 
-    private function fail(array $operation, string $message): void
+    private function get(int $idShop, string $exportId): array
     {
-        $this->repository->save($operation['operation_id'], ['status' => ProductBulkRepository::STATUS_FAILED, 'message' => $message]);
-    }
-
-    private function get(int $idShop, string $operationId): array
-    {
-        $operation = $this->repository->find($idShop, $operationId);
-        if ($operation === null) {
-            throw new \RuntimeException('Product bulk operation ' . $operationId . ' disappeared');
+        $export = $this->repository->find($idShop, $exportId);
+        if ($export === null) {
+            throw new \RuntimeException('Product bulk ' . $exportId . ' disappeared');
         }
 
-        return $operation;
+        return $export;
     }
 
     /**
      * @param bool $isWorkedOn whether a process holds the shop's lock
      */
-    private function answer(array $operation, bool $isWorkedOn): array
+    private function answer(array $export, bool $isWorkedOn): array
     {
-        $status = $operation['status'];
+        $status = $export['status'];
         if ($status === ProductBulkRepository::STATUS_IN_PROGRESS && !$isWorkedOn) {
             $status = 'interrupted';
         }
 
-        // 100 is for a file S3 accepted. Products added since the count would pass it.
-        $progress = $status === ProductBulkRepository::STATUS_SUCCESS
-            ? 100
-            : min(99, (int) (100 * $operation['products'] / max(1, $operation['total_products'])));
-        $message = $operation['message'] ?? $operation['products'] . ' of ' . $operation['total_products'] . ' products written';
-
         return [
-            'operationId' => $operation['operation_id'],
+            'exportId' => $export['export_id'],
             'status' => $status,
-            'progress' => $progress,
-            'message' => mb_substr($message, 0, 300),
+            // 100 is for a file S3 accepted. Products added since the count would pass it.
+            'progress' => $status === ProductBulkRepository::STATUS_SUCCESS
+                ? 100
+                : min(99, (int) (100 * $export['products'] / max(1, $export['total_products']))),
+            // The count is what tells Dialog whether a call moved a large catalogue
+            'message' => $export['products'] . ' of ' . $export['total_products'] . ' products written'
+                . ($export['message'] === null ? '' : '. ' . $export['message']),
         ];
     }
 
@@ -357,39 +344,28 @@ class ProductBulkExport
         }
     }
 
-    /**
-     * Leaves this operation's file as the only one of the shop, then drops what any export
-     * abandoned a day ago. The archives of the historical export live elsewhere.
-     */
-    private function cleanFiles(array $operation): void
-    {
-        foreach (glob(PathHelper::getTmpDir() . $this->filePrefix($operation['id_shop']) . '*') ?: [] as $path) {
-            if ($path !== $this->filePath($operation)) {
-                $this->deleteFile($path);
-            }
-        }
-        PathHelper::cleanTmpFiles();
-    }
-
     private function deleteFile(string $path): void
     {
         if (is_file($path)) {
-            unlink($path);
+            // Another request may delete it first
+            @unlink($path);
         }
     }
 
-    private function filePath(array $operation): string
+    private function sizeOf(string $path): int
     {
-        return PathHelper::getTmpDir() . $this->filePrefix($operation['id_shop']) . $operation['operation_id'] . '.jsonl.gz';
+        clearstatcache(true, $path);
+
+        return is_file($path) ? (int) filesize($path) : 0;
     }
 
-    private function filePrefix(int $idShop): string
+    private function filePath(array $export): string
     {
-        return 'products_shop_' . $idShop . '_';
+        return PathHelper::getTmpDir() . 'products_shop_' . $export['id_shop'] . '_' . $export['export_id'] . '.jsonl.gz';
     }
 
     /** A dot file, which cleanTmpFiles() skips: deleting a held lock would let a second process in */
-    private function lockPath(int $idShop, string $purpose = 'work'): string
+    private function lockPath(int $idShop, string $purpose): string
     {
         return PathHelper::getTmpDir() . '.products_shop_' . $idShop . '.' . $purpose . '.lock';
     }

@@ -48,7 +48,6 @@ class NativeProductJsonlWriterTest extends TestCase
 
         $this->assertSame(self::LINES, $this->unzipped());
         $this->assertSame(['lastId' => 7, 'bytes' => filesize($this->path), 'productsWritten' => 3, 'isComplete' => true], $progress);
-        $this->assertSame(3, NativeProductJsonlWriter::countLines($this->path));
     }
 
     public function testResumesOutOfTimeWithoutRepeatingTheLinesOfACallThatDied()
@@ -69,19 +68,6 @@ class NativeProductJsonlWriterTest extends TestCase
         $this->writer()->write($this->path, [1], [], 2, 17, 60);
     }
 
-    public function testHandsOverEachBatchAndStopsWhenTheCallerSaysSo()
-    {
-        $saved = [];
-        $progress = $this->writer()->write($this->path, [1], [], 0, 0, 60, 2, function (array $progress) use (&$saved): bool {
-            $saved[] = $progress;
-
-            return false;
-        });
-
-        $this->assertSame([['lastId' => 3, 'bytes' => filesize($this->path), 'productsWritten' => 2, 'isComplete' => false]], $saved);
-        $this->assertSame($saved[0], $progress);
-    }
-
     public function testReplacesABrokenCharacterInsteadOfStoppingAtItsProduct()
     {
         $reader = $this->createMock(NativeProductReader::class);
@@ -92,13 +78,6 @@ class NativeProductJsonlWriterTest extends TestCase
         (new NativeProductJsonlWriter($reader))->write($this->path, [1], [], 0, 0, 60);
 
         $this->assertSame("{\"name\":\"caf\u{FFFD}\"}\n", $this->unzipped());
-    }
-
-    public function testCountsNoLineInAFileCutInTheMiddleOfOne()
-    {
-        file_put_contents($this->path, gzencode("{\"id_product\":2}\n{\"id_pro"));
-
-        $this->assertSame(0, NativeProductJsonlWriter::countLines($this->path));
     }
 
     /** gzdecode() stops after the first member */

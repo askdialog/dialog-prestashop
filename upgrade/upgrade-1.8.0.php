@@ -25,7 +25,7 @@ if (!defined('_PS_VERSION_')) {
 
 /**
  * Upgrade script for version 1.8.0
- * Creates the table the product bulk keeps its operations in.
+ * Creates the table the product bulk keeps its progress in.
  *
  * A failure is logged rather than failing the upgrade, which would disable the module: the first
  * product bulk creates the table when it is missing.

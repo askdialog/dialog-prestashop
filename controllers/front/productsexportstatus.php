@@ -31,7 +31,7 @@ use Dialog\AskDialog\Traits\JsonResponseTrait;
 /**
  * Class AskDialogProductsexportstatusModuleFrontController
  *
- * Where a product bulk of the shop stands: GET productsexportstatus?operationId=<id>
+ * Where a product bulk of the shop stands: GET productsexportstatus?exportId=<id>
  */
 class AskDialogProductsexportstatusModuleFrontController extends ModuleFrontController
 {
@@ -56,18 +56,18 @@ class AskDialogProductsexportstatusModuleFrontController extends ModuleFrontCont
 
     public function displayAjax()
     {
-        $operationId = Tools::getValue('operationId');
-        if (!is_string($operationId) || !preg_match('/^[0-9a-f]{32}$/D', $operationId)) {
-            $this->sendJsonResponse(['error' => 'operationId must be the one productsexport answered'], 400);
+        $exportId = Tools::getValue('exportId');
+        if (!ProductBulkExport::isExportId($exportId)) {
+            $this->sendJsonResponse(['error' => 'exportId must be a lower-case UUID'], 400);
         }
 
         try {
-            $operation = (new ProductBulkExport())->status((int) $this->context->shop->id, $operationId);
+            $answer = (new ProductBulkExport())->status((int) $this->context->shop->id, $exportId);
         } catch (Throwable $e) {
-            Logger::log('[AskDialog] Product bulk: status of ' . $operationId . ' failed - ' . $e->getMessage(), 3);
+            Logger::log('[AskDialog] Product bulk ' . $exportId . ': ' . $e->getMessage(), 3);
             $this->sendJsonResponse(['error' => 'The product export could not be read'], 500);
         }
 
-        $this->sendJsonResponse($operation);
+        $this->sendJsonResponse($answer ?? ['error' => 'This shop has no such export'], $answer === null ? 404 : 200);
     }
 }

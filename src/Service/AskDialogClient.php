@@ -28,8 +28,6 @@ if (!defined('_PS_VERSION_')) {
 
 use Dialog\AskDialog\Helper\Logger;
 use Dialog\AskDialog\Helper\PathHelper;
-use Dialog\AskDialog\Service\Export\ProductBulkRefusedException;
-use Dialog\AskDialog\Service\Export\ProductBulkUploadException;
 use Dialog\AskDialog\Service\Http\HttpResponse;
 use Dialog\AskDialog\Service\Http\HttpTransport;
 use Dialog\AskDialog\Service\Http\HttpTransportException;
@@ -184,35 +182,13 @@ class AskDialogClient
     }
 
     /**
-     * Requests the form to upload the product bulk of an attempt with
+     * Requests the form to upload a product bulk with, under `productsUploadUrl` in the answer
      *
-     * @return array{url: string, fields: array<string, string>}
-     *
-     * @throws ProductBulkRefusedException when Dialog refuses the attempt: asking again would not help
-     * @throws ProductBulkUploadException when Dialog could not answer
+     * @throws HttpTransportException
      */
-    public function requestProductsUploadForm(string $runId, string $attemptId): array
+    public function requestProductsUploadForm(string $exportId): HttpResponse
     {
-        $response = $this->httpClient->postJson(self::CATALOG_UPLOAD_URL_PATH, [
-            'fileType' => 'catalog',
-            'runId' => $runId,
-            'attemptId' => $attemptId,
-        ]);
-
-        $status = $response->getStatusCode();
-        if ($status === 408 || $status === 429 || $status >= 500) {
-            throw new ProductBulkUploadException('Dialog answered HTTP ' . $status . ' to the upload form request');
-        }
-        if ($status < 200 || $status > 299) {
-            throw new ProductBulkRefusedException('Dialog refused the upload: HTTP ' . $status);
-        }
-
-        $form = json_decode($response->getContent(), true)['productsUploadUrl'] ?? null;
-        if (!isset($form['url'], $form['fields']) || !is_string($form['url']) || !is_array($form['fields'])) {
-            throw new ProductBulkRefusedException('Dialog answered no upload form for the products');
-        }
-
-        return $form;
+        return $this->httpClient->postJson(self::CATALOG_UPLOAD_URL_PATH, ['fileType' => 'catalog', 'exportId' => $exportId]);
     }
 
     /**

@@ -27,11 +27,10 @@ if (!defined('_PS_VERSION_')) {
 }
 
 /**
- * The product bulk operations of each shop: what Dialog asked for, and how far the export went
+ * The product bulks of each shop: what Dialog asked for, and how far the export went
  *
- * Several requests write here while one exports, so every change of an operation is a single
- * statement that only applies while the operation is in progress: a call that was replaced in the
- * meantime can neither revive its operation nor call it a success.
+ * A cancellation writes here while another call exports, so every change is a single statement that
+ * only applies while the export is in progress: a canceled one can neither revive nor succeed.
  */
 class ProductBulkRepository extends AbstractRepository
 {
@@ -40,29 +39,27 @@ class ProductBulkRepository extends AbstractRepository
     public const STATUS_IN_PROGRESS = 'in_progress';
     public const STATUS_SUCCESS = 'success';
     public const STATUS_FAILED = 'failed';
+    public const STATUS_CANCELED = 'canceled';
 
-    /** Dialog gives a run one hour; the rest is for whoever looks into a past export */
+    /** For whoever looks into a past export */
     private const DAYS_KEPT = 30;
 
     public static function createTableSql(): string
     {
         return 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . self::TABLE . '` (
-            `operation_id` char(32) CHARACTER SET ascii NOT NULL,
+            `export_id` char(36) CHARACTER SET ascii NOT NULL,
             `id_shop` int(10) unsigned NOT NULL,
-            `run_id` char(36) CHARACTER SET ascii NOT NULL,
-            `attempt_id` char(36) CHARACTER SET ascii NOT NULL,
             `pricing_contexts` text NOT NULL,
-            `status` enum(\'in_progress\',\'success\',\'failed\') NOT NULL DEFAULT \'in_progress\',
+            `status` enum(\'in_progress\',\'success\',\'failed\',\'canceled\') NOT NULL DEFAULT \'in_progress\',
             `total_products` int(10) unsigned NOT NULL,
             `products` int(10) unsigned NOT NULL DEFAULT 0,
             `last_id` int(10) unsigned NOT NULL DEFAULT 0,
             `bytes` bigint(20) unsigned NOT NULL DEFAULT 0,
             `is_written` tinyint(1) unsigned NOT NULL DEFAULT 0,
-            `failures` tinyint(3) unsigned NOT NULL DEFAULT 0,
             `message` text DEFAULT NULL,
             `date_add` datetime NOT NULL,
             `date_upd` datetime NOT NULL,
-            PRIMARY KEY (`operation_id`),
+            PRIMARY KEY (`export_id`),
             KEY `idx_shop_status` (`id_shop`, `status`)
         ) ENGINE=' . _MYSQL_ENGINE_ . ' DEFAULT CHARSET=utf8mb4;';
     }
@@ -81,79 +78,61 @@ class ProductBulkRepository extends AbstractRepository
     }
 
     /**
-     * @return array<string, mixed>|null null when the shop has no such operation
+     * @return array<string, mixed>|null null when the shop has no such export
      */
-    public function find(int $idShop, string $operationId): ?array
+    public function find(int $idShop, string $exportId): ?array
     {
-        // Never PrestaShop's query cache: another request may have just moved the operation
-        $rows = $this->getDb()->executeS(
-            'SELECT * FROM `' . $this->getPrefix() . self::TABLE . '`'
-            . ' WHERE `operation_id` = \'' . pSQL($operationId) . '\' AND `id_shop` = ' . $idShop,
-            true,
-            false
-        );
-        if (!is_array($rows)) {
-            throw new \RuntimeException('Query failed: ' . $this->getDb()->getMsgError());
-        }
-        if (empty($rows)) {
+        $export = $this->findOne('`export_id` = \'' . pSQL($exportId) . '\' AND `id_shop` = ' . $idShop);
+        if ($export === null) {
             return null;
         }
 
-        $operation = $rows[0];
-        foreach (['id_shop', 'total_products', 'products', 'last_id', 'bytes', 'is_written', 'failures'] as $column) {
-            $operation[$column] = (int) $operation[$column];
+        foreach (['id_shop', 'total_products', 'products', 'last_id', 'bytes', 'is_written'] as $column) {
+            $export[$column] = (int) $export[$column];
         }
-        $operation['pricing_contexts'] = json_decode($operation['pricing_contexts'], true);
+        $export['pricing_contexts'] = json_decode($export['pricing_contexts'], true);
 
-        return $operation;
+        return $export;
+    }
+
+    /** Id of the export the shop has not finished, null when it has none */
+    public function findInProgress(int $idShop): ?string
+    {
+        return $this->findOne('`id_shop` = ' . $idShop . ' AND `status` = \'' . self::STATUS_IN_PROGRESS . '\'')['export_id'] ?? null;
     }
 
     /**
-     * Records an operation, unless a concurrent request just did
-     *
      * @param array<int, array{shopId: int, country: string}> $pricingContexts
      */
-    public function create(int $idShop, string $operationId, string $runId, string $attemptId, array $pricingContexts, int $totalProducts): void
+    public function create(int $idShop, string $exportId, array $pricingContexts, int $totalProducts): void
     {
         $now = date('Y-m-d H:i:s');
         $this->write('DELETE FROM `' . $this->getPrefix() . self::TABLE . '`'
             . ' WHERE `date_upd` < \'' . date('Y-m-d H:i:s', time() - self::DAYS_KEPT * 86400) . '\'');
-        $this->write('INSERT IGNORE INTO `' . $this->getPrefix() . self::TABLE . '`'
-            . ' (`operation_id`, `id_shop`, `run_id`, `attempt_id`, `pricing_contexts`, `total_products`, `date_add`, `date_upd`)'
-            . ' VALUES (\'' . pSQL($operationId) . '\', ' . $idShop . ', \'' . pSQL($runId) . '\', \'' . pSQL($attemptId) . '\','
-            . ' \'' . pSQL(json_encode($pricingContexts)) . '\', ' . $totalProducts . ', \'' . $now . '\', \'' . $now . '\')');
+        $this->write('INSERT INTO `' . $this->getPrefix() . self::TABLE . '`'
+            . ' (`export_id`, `id_shop`, `pricing_contexts`, `total_products`, `date_add`, `date_upd`)'
+            . ' VALUES (\'' . pSQL($exportId) . '\', ' . $idShop . ', \'' . pSQL(json_encode($pricingContexts)) . '\','
+            . ' ' . $totalProducts . ', \'' . $now . '\', \'' . $now . '\')');
     }
 
     /**
-     * Ends the other operations of the shop. One that is being worked on stops at its next batch.
-     */
-    public function replaceOthers(int $idShop, string $operationId): void
-    {
-        $this->write('UPDATE `' . $this->getPrefix() . self::TABLE . '`'
-            . ' SET `status` = \'' . self::STATUS_FAILED . '\', `message` = \'Replaced by another attempt\', `date_upd` = \'' . date('Y-m-d H:i:s') . '\''
-            . ' WHERE `id_shop` = ' . $idShop . ' AND `status` = \'' . self::STATUS_IN_PROGRESS . '\''
-            . ' AND `operation_id` != \'' . pSQL($operationId) . '\'');
-    }
-
-    /**
-     * Changes an operation in progress; does nothing to one that ended
+     * Changes an export in progress; does nothing to one that ended
      *
      * @param array<string, int|string|null> $fields column => value
      *
-     * @return bool whether the operation is still in progress
+     * @return bool whether the export is still in progress
      */
-    public function save(string $operationId, array $fields): bool
+    public function save(string $exportId, array $fields): bool
     {
         $assignments = ['`date_upd` = \'' . date('Y-m-d H:i:s') . '\''];
         foreach ($fields as $column => $value) {
             $assignments[] = '`' . $column . '` = ' . ($value === null ? 'NULL' : (is_int($value) ? $value : '\'' . pSQL($value, true) . '\''));
         }
-        $inProgress = ' WHERE `operation_id` = \'' . pSQL($operationId) . '\' AND `status` = \'' . self::STATUS_IN_PROGRESS . '\'';
-
-        $this->write('UPDATE `' . $this->getPrefix() . self::TABLE . '` SET ' . implode(', ', $assignments) . $inProgress);
+        $inProgress = '`export_id` = \'' . pSQL($exportId) . '\' AND `status` = \'' . self::STATUS_IN_PROGRESS . '\'';
+        $this->write('UPDATE `' . $this->getPrefix() . self::TABLE . '` SET ' . implode(', ', $assignments) . ' WHERE ' . $inProgress);
 
         // The number of changed rows would be 0 for an update that writes the same values
-        return (bool) $this->getDb()->getValue('SELECT 1 FROM `' . $this->getPrefix() . self::TABLE . '`' . $inProgress, false);
+        return $this->findOne($inProgress) !== null;
     }
 
     /**
@@ -164,6 +143,18 @@ class ProductBulkRepository extends AbstractRepository
     {
         $this->getDb()->disconnect();
         $this->getDb()->connect();
+    }
+
+    /** @return array<string, string|null>|null */
+    private function findOne(string $where): ?array
+    {
+        // Never PrestaShop's query cache: another request may have just moved the export
+        $rows = $this->getDb()->executeS('SELECT * FROM `' . $this->getPrefix() . self::TABLE . '` WHERE ' . $where, true, false);
+        if (!is_array($rows)) {
+            throw new \RuntimeException('Query failed: ' . $this->getDb()->getMsgError());
+        }
+
+        return $rows[0] ?? null;
     }
 
     /** A failed statement throws on PrestaShop 8 and only answers false on 1.7 */

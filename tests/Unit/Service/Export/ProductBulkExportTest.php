@@ -31,246 +31,243 @@ use Dialog\AskDialog\Service\AskDialogClient;
 use Dialog\AskDialog\Service\Export\NativeProductJsonlWriter;
 use Dialog\AskDialog\Service\Export\NativeProductReader;
 use Dialog\AskDialog\Service\Export\ProductBulkExport;
-use Dialog\AskDialog\Service\Export\ProductBulkRefusedException;
 use Dialog\AskDialog\Service\Http\HttpResponse;
 use PHPUnit\Framework\TestCase;
 
 class ProductBulkExportTest extends TestCase
 {
-    private const RUN = '11111111-1111-4111-8111-111111111111';
-    private const CONTEXTS = [['shopId' => 1, 'country' => 'FR']];
+    private const ID = '11111111-1111-4111-8111-111111111111';
+    private const OTHER_ID = '22222222-2222-4222-8222-222222222222';
 
     /** @var array<string, array<string, mixed>> the table */
-    private $operations = [];
+    private $exports = [];
 
     /** @var int[] ids of the catalogue */
     private $catalogue = [2, 3, 7];
 
-    /** @var int|null product whose extraction throws */
-    private $brokenProduct;
+    /** @var string[] countries the shop serves */
+    private $countries = ['FR', 'BE'];
 
-    /** @var array<int, int[]> ids of each batch read */
-    private $batches = [];
+    /** @var callable|null called with the id of each product read */
+    private $onRead;
+
+    /** @var string[] export ids a form was requested for */
+    private $forms = [];
 
     /** @var string[] content of each file S3 received */
     private $uploads = [];
 
+    /** @var HttpResponse */
+    private $formResponse;
+
     /** @var int */
     private $s3Status = 204;
-
-    /** @var \Exception|null */
-    private $formError;
-
-    /** @var bool */
-    private $hasTable = true;
-
-    /** @var bool false once the database closed a connection left idle */
-    private $isConnected = true;
-
-    /** @var bool whether another attempt comes while the form is requested */
-    private $isReplacedAtForm = false;
 
     protected function setUp(): void
     {
         array_map('unlink', $this->files());
+        $this->formResponse = new HttpResponse(200, '{"productsUploadUrl":{"url":"https://s3.test","fields":{"key":"k"}}}');
     }
 
-    public function testUploadsTheWholeCatalogueThenAnswersSuccessWithoutDoingItAgain()
+    public function testUploadsTheWholeCatalogueOnce()
     {
-        $answer = $this->post('a1');
+        list($status, $answer) = $this->post();
 
-        $this->assertSame('success', $answer['status']);
-        $this->assertSame(100, $answer['progress']);
+        $this->assertSame(200, $status);
+        $this->assertSame(['exportId' => self::ID, 'status' => 'success', 'progress' => 100, 'message' => '3 of 3 products written'], $answer);
+        $this->assertSame([self::ID], $this->forms);
         $this->assertSame(["{\"id_product\":2}\n{\"id_product\":3}\n{\"id_product\":7}\n"], $this->uploads);
         $this->assertSame([], $this->files());
 
-        $this->assertSame($answer, $this->post('a1'));
-        $this->assertSame($answer, $this->export()->status(1, $answer['operationId']));
+        $this->assertSame([200, $answer], $this->post());
+        $this->assertSame($answer, $this->export()->status(1, self::ID));
+        $this->assertNull($this->export()->status(2, self::ID), 'an export of another shop');
         $this->assertCount(1, $this->uploads);
     }
 
-    public function testStartsNothingWhileAnotherProcessWorks()
-    {
-        $lock = FileLock::acquire(PathHelper::getTmpDir() . '.products_shop_1.work.lock');
-        $first = $this->post('a1');
-        $again = $this->post('a1');
-        $lock->release();
-
-        $this->assertSame('in_progress', $first['status']);
-        $this->assertSame($first, $again);
-        $this->assertSame([], $this->batches);
-        $this->assertSame('interrupted', $this->export()->status(1, $first['operationId'])['status']);
-    }
-
-    public function testAnotherAttemptReplacesTheFormerForGood()
-    {
-        $this->s3Status = 503;
-        $former = $this->post('a1');
-        $this->s3Status = 204;
-        $next = $this->post('a2');
-
-        $this->assertSame('interrupted', $former['status']);
-        $this->assertSame('success', $next['status']);
-        $this->assertNotSame($former['operationId'], $next['operationId']);
-
-        $late = $this->post('a1');
-        $this->assertSame([$former['operationId'], 'failed'], [$late['operationId'], $late['status']]);
-        $this->assertCount(2, $this->uploads);
-    }
-
-    public function testAReplacedOperationStopsAtItsNextBatchAndIsNotUploaded()
+    public function testResumesAfterTheLastBatchSaved()
     {
         $this->catalogue = range(1, 60);
-        $answer = $this->post('a1', function () {
-            $operation = &$this->operations[key($this->operations)];
-            $operation['status'] = 'failed';
-        });
+        $this->onRead = function (int $id): void {
+            if ($id === 30) {
+                throw new \RuntimeException('/var/www/secret');
+            }
+        };
+        $answer = $this->post()[1];
+        $this->assertSame(['interrupted', 41], [$answer['status'], $answer['progress']]);
+        $this->assertSame('25 of 60 products written. The last call ended on an error, see the logs of the module', $answer['message']);
 
-        $this->assertSame('failed', $answer['status']);
-        $this->assertCount(1, $this->batches);
-        $this->assertSame([], $this->uploads);
+        $read = [];
+        $this->onRead = function (int $id) use (&$read): void {
+            $read[] = $id;
+        };
+        $this->assertSame('success', $this->post()[1]['status']);
+        $this->assertSame(range(26, 60), $read);
+        $this->assertSame([$this->lines(range(1, 60))], $this->uploads);
+    }
+
+    public function testReportsProgressWhileAnotherCallWorks()
+    {
+        $lock = FileLock::acquire(PathHelper::getTmpDir() . '.products_shop_1.work.lock');
+        $answers = [$this->post(), $this->post()];
+        $lock->release();
+
+        $this->assertSame('in_progress', $answers[0][1]['status']);
+        $this->assertSame($answers[0], $answers[1]);
+        $this->assertSame([], $this->files());
+        $this->assertSame('interrupted', $this->export()->status(1, self::ID)['status']);
+    }
+
+    public function testRefusesAnotherExportUntilTheFirstIsCanceled()
+    {
+        $this->s3Status = 503;
+        $this->post();
+        $this->s3Status = 204;
+
+        $this->assertSame([409, ['error' => 'Another export is in progress', 'exportId' => self::ID]], $this->post(self::OTHER_ID));
+
+        $this->assertSame('canceled', $this->export()->cancel(1, self::ID)['status']);
+        $this->assertSame([], $this->files());
+        $this->assertSame('success', $this->post(self::OTHER_ID)[1]['status']);
+        $this->assertSame('canceled', $this->post()[1]['status'], 'a canceled export does not start again');
+    }
+
+    public function testACancellationStopsTheWriterAtItsNextBatch()
+    {
+        $this->catalogue = range(1, 60);
+        $last = 0;
+        $this->onRead = function (int $id) use (&$last): void {
+            $last = $id;
+            if ($id === 10) {
+                $this->export()->cancel(1, self::ID);
+            }
+        };
+
+        $this->assertSame('canceled', $this->post()[1]['status']);
+        $this->assertSame(25, $last);
+        $this->assertSame([], $this->forms);
         $this->assertSame([], $this->files());
     }
 
-    public function testAnOperationReplacedJustBeforeItsUploadIsNotUploaded()
+    public function testCancelingAnUnknownOrFinishedExportChangesNothing()
     {
-        $this->isReplacedAtForm = true;
+        $this->assertNull($this->export()->cancel(1, self::ID));
 
-        $this->assertSame('failed', $this->post('a1')['status']);
-        $this->assertSame([], $this->uploads);
-        $this->assertSame([], $this->files());
+        $answer = $this->post()[1];
+        $this->assertSame($answer, $this->export()->cancel(1, self::ID));
     }
 
-    public function testRetriesAFailingBatchWithFewerProductsThenFails()
+    public function testFailsBeforeAnyUploadWhenOneContextIsNotServed()
     {
-        $this->catalogue = range(1, 40);
-        $this->brokenProduct = 30;
-
-        $statuses = [];
-        do {
-            $answer = $this->post('a1');
-            $statuses[] = $answer['status'];
-        } while ($answer['status'] === 'interrupted' && count($statuses) < 20);
+        $this->countries = ['BE'];
+        $answer = $this->post()[1];
 
         $this->assertSame('failed', $answer['status']);
-        $this->assertSame('The products after 29 could not be written, see the logs of the module', $answer['message']);
-        $this->assertSame([30], end($this->batches));
-        $this->assertLessThan(10, count($statuses));
-        $this->assertSame([], $this->uploads);
+        $this->assertSame('0 of 3 products written. Shop 1 does not serve FR', $answer['message']);
+        $this->assertSame([], $this->forms);
     }
 
-    public function testFailsACallKilledEveryTimeBeforeItCouldSayWhy()
+    /**
+     * @dataProvider momentsOfARemoval
+     */
+    public function testFailsWhenAContextDisappears(bool $isFileWritten)
     {
-        $this->s3Status = 503;
-        $operationId = $this->post('a1')['operationId'];
-        $this->operations[$operationId] = ['failures' => 4, 'message' => null, 'is_written' => 0] + $this->operations[$operationId];
-
-        $answer = $this->post('a1');
-
-        $this->assertSame('failed', $answer['status']);
-        $this->assertStringContainsString('products after 7', $answer['message']);
-    }
-
-    public function testUploadsAgainAfterAnErrorOfS3ButNotForever()
-    {
-        $this->s3Status = 503;
-        $statuses = [];
-        for ($call = 0; $call < 4; ++$call) {
-            $statuses[] = $this->post('a1')['status'];
+        $this->catalogue = range(1, 60);
+        if ($isFileWritten) {
+            $this->s3Status = 503;
+            $this->post();
+            $this->countries = ['FR'];
+        } else {
+            $this->onRead = function (int $id): void {
+                if ($id === 30) {
+                    $this->countries = ['FR'];
+                }
+            };
         }
+        $uploads = count($this->uploads);
+        $answer = $this->post()[1];
 
-        $this->assertSame(['interrupted', 'interrupted', 'interrupted', 'failed'], $statuses);
-        $this->assertCount(1, $this->batches);
+        $this->assertSame('failed', $answer['status']);
+        $this->assertStringEndsWith('Shop 1 does not serve BE', $answer['message']);
+        $this->assertCount($uploads, $this->uploads);
+        $this->assertSame([], $this->files());
     }
 
-    public function testStopsWhenDialogRefusesTheForm()
+    public static function momentsOfARemoval(): array
     {
-        $this->formError = new ProductBulkRefusedException('Dialog refused the upload: HTTP 409');
+        return ['while products are written' => [false], 'before a resume that only has to upload' => [true]];
+    }
 
-        $answer = $this->post('a1');
+    public function testRefusesTheSameExportWithOtherContexts()
+    {
+        $this->post();
 
-        $this->assertSame(['failed', 'Dialog refused the upload: HTTP 409'], [$answer['status'], $answer['message']]);
-        $this->assertSame([], $this->files());
+        $this->assertSame(400, $this->export()->run(1, [1], self::ID, [['shopId' => 1, 'country' => 'FR']])[0]);
+    }
+
+    public function testUploadsAgainAfterARefusalOfDialogOrS3()
+    {
+        $form = $this->formResponse;
+        $this->formResponse = new HttpResponse(409, '{"message":"internal detail"}');
+        $answer = $this->post()[1];
+        $this->assertSame(['interrupted', '3 of 3 products written. Dialog gave no upload form: HTTP 409'], [$answer['status'], $answer['message']]);
+
+        $this->formResponse = $form;
+        $this->s3Status = 503;
+        $answer = $this->post()[1];
+        $this->assertSame(['interrupted', '3 of 3 products written. S3 answered HTTP 503 to the upload'], [$answer['status'], $answer['message']]);
+
+        $this->s3Status = 204;
+        $this->assertSame('success', $this->post()[1]['status']);
+        $this->assertSame([$this->lines([2, 3, 7]), $this->lines([2, 3, 7])], $this->uploads);
     }
 
     public function testNeverUploadsAnEmptyCatalogue()
     {
         $this->catalogue = [];
 
-        $this->assertSame('failed', $this->post('a1')['status']);
-        $this->assertSame([], $this->uploads);
+        $this->assertSame('failed', $this->post()[1]['status']);
+        $this->assertSame([], $this->forms);
     }
 
     public function testNeverUploadsAFileThatLostProducts()
     {
         $this->s3Status = 503;
-        $this->post('a1');
+        $this->post();
         file_put_contents($this->files()[0], substr((string) file_get_contents($this->files()[0]), 0, -10));
 
-        $this->assertSame('failed', $this->post('a1')['status']);
+        $this->assertSame('failed', $this->post()[1]['status']);
         $this->assertCount(1, $this->uploads);
     }
 
-    public function testStopsWritingAsSoonAsTheFileIsOverWhatDialogAccepts()
+    public function testStopsWritingOnceTheFileIsOverWhatDialogAccepts()
     {
-        $this->catalogue = range(1, 60);
         $lock = FileLock::acquire(PathHelper::getTmpDir() . '.products_shop_1.work.lock');
-        $operationId = $this->post('a1')['operationId'];
+        $this->post();
         $lock->release();
         // A sparse file: 500 MB long, nothing on the disk
-        $file = fopen(PathHelper::getTmpDir() . 'products_shop_1_' . $operationId . '.jsonl.gz', 'c');
+        $file = fopen(PathHelper::getTmpDir() . 'products_shop_1_' . self::ID . '.jsonl.gz', 'c');
         ftruncate($file, 500000000);
         fclose($file);
-        $this->operations[$operationId]['bytes'] = 500000000;
+        $this->exports[self::ID]['bytes'] = 500000000;
 
-        $answer = $this->post('a1');
+        $answer = $this->post()[1];
 
-        $this->assertSame(['failed', 'The file is over the 500 MB Dialog accepts'], [$answer['status'], $answer['message']]);
-        $this->assertSame(500000000, $this->operations[$operationId]['bytes'], 'a batch over the limit is never saved');
-        $this->assertCount(1, $this->batches);
+        $this->assertSame('failed', $answer['status']);
+        $this->assertStringEndsWith('The file is over the 500 MB Dialog accepts', $answer['message']);
+        $this->assertSame([], $this->forms);
         $this->assertSame([], $this->files());
     }
 
-    public function testCreatesTheTableAnUpgradeCouldNotCreate()
+    private function post(string $exportId = self::ID): array
     {
-        $this->hasTable = false;
-
-        $this->assertSame('success', $this->post('a1')['status']);
+        return $this->export()->run(1, [1], $exportId, [['shopId' => 1, 'country' => 'FR'], ['shopId' => 1, 'country' => 'BE']]);
     }
 
-    public function testKeepsThePathsOfTheServerOutOfTheMessage()
+    /** @param int[] $ids */
+    private function lines(array $ids): string
     {
-        $this->s3Status = 503;
-        $operationId = $this->post('a1')['operationId'];
-        $this->assertSame('S3 answered HTTP 503 to the upload', $this->operations[$operationId]['message']);
-
-        // Products saved whose file is gone: the writer's error names its path
-        $this->operations[$operationId]['is_written'] = 0;
-        array_map('unlink', $this->files());
-
-        $this->assertSame('The products after 7 could not be written, see the logs of the module', $this->post('a1')['message']);
-    }
-
-    public function testRefusesContextsThatWouldPriceNothing()
-    {
-        $answer = $this->export()->run(1, [1], self::RUN, 'a1', [['shopId' => 1, 'country' => 'DE'], ['shopId' => 9, 'country' => 'FR']]);
-
-        $this->assertSame('failed', $answer['status']);
-        $this->assertSame([], $this->batches);
-    }
-
-    public function testDoesNotKnowTheOperationOfAnotherShop()
-    {
-        $operationId = $this->post('a1')['operationId'];
-
-        $answer = $this->export()->status(2, $operationId);
-
-        $this->assertSame([$operationId, 'failed'], [$answer['operationId'], $answer['status']]);
-    }
-
-    private function post(string $attemptId, ?callable $onBatch = null): array
-    {
-        return $this->export($onBatch)->run(1, [1], self::RUN, $attemptId, self::CONTEXTS);
+        return '{"id_product":' . implode("}\n{\"id_product\":", $ids) . "}\n";
     }
 
     /** @return string[] */
@@ -279,12 +276,16 @@ class ProductBulkExportTest extends TestCase
         return glob(PathHelper::getTmpDir() . 'products_*') ?: [];
     }
 
-    private function export(?callable $onBatch = null): ProductBulkExport
+    private function export(): ProductBulkExport
     {
         $products = $this->createMock(ProductRepository::class);
         $products->method('countInShops')->willReturn(count($this->catalogue));
         $shops = $this->createMock(ShopRepository::class);
-        $shops->method('findCountriesByShop')->willReturn([1 => [['iso_code' => 'FR']]]);
+        $shops->method('findCountriesByShop')->willReturnCallback(function (): array {
+            return [1 => array_map(function (string $country): array {
+                return ['iso_code' => $country];
+            }, $this->countries)];
+        });
 
         $reader = $this->createMock(NativeProductReader::class);
         $reader->method('nextIds')->willReturnCallback(function (array $shopIds, int $afterId, int $limit): array {
@@ -292,33 +293,22 @@ class ProductBulkExportTest extends TestCase
                 return $id > $afterId;
             })), 0, $limit);
         });
-        $reader->method('read')->willReturnCallback(function (array $ids) use ($onBatch): \Generator {
-            $this->batches[] = $ids;
+        $reader->method('read')->willReturnCallback(function (array $ids): \Generator {
             foreach ($ids as $id) {
-                if ($id === $this->brokenProduct) {
-                    throw new \RuntimeException('Product ' . $id . ' is broken');
+                if ($this->onRead !== null) {
+                    ($this->onRead)($id);
                 }
                 yield $id => ['id_product' => $id];
-            }
-            if ($onBatch !== null) {
-                $onBatch();
             }
         });
 
         $client = $this->createMock(AskDialogClient::class);
-        $client->method('requestProductsUploadForm')->willReturnCallback(function (): array {
-            $this->isConnected = false;
-            if ($this->formError !== null) {
-                throw $this->formError;
-            }
-            if ($this->isReplacedAtForm) {
-                $this->operations[key($this->operations)]['status'] = 'failed';
-            }
+        $client->method('requestProductsUploadForm')->willReturnCallback(function (string $exportId): HttpResponse {
+            $this->forms[] = $exportId;
 
-            return ['url' => 'https://s3.test', 'fields' => []];
+            return $this->formResponse;
         });
         $client->method('uploadProducts')->willReturnCallback(function (string $url, array $fields, string $path): HttpResponse {
-            $this->isConnected = false;
             $this->uploads[] = implode('', (array) gzfile($path));
 
             return new HttpResponse($this->s3Status, '');
@@ -330,40 +320,26 @@ class ProductBulkExportTest extends TestCase
     private function repository(): ProductBulkRepository
     {
         $repository = $this->createMock(ProductBulkRepository::class);
-        $repository->method('createMissingTable')->willReturnCallback(function (): void {
-            $this->hasTable = true;
-        });
-        $repository->method('reconnect')->willReturnCallback(function (): void {
-            $this->isConnected = true;
-        });
-        $repository->method('find')->willReturnCallback(function (int $idShop, string $operationId): ?array {
-            if (!$this->hasTable || !$this->isConnected) {
-                throw new \RuntimeException('Query failed');
-            }
-            $operation = $this->operations[$operationId] ?? null;
+        $repository->method('find')->willReturnCallback(function (int $idShop, string $exportId): ?array {
+            $export = $this->exports[$exportId] ?? null;
 
-            return $operation !== null && $operation['id_shop'] === $idShop ? $operation : null;
+            return $export !== null && $export['id_shop'] === $idShop ? $export : null;
         });
-        $repository->method('create')->willReturnCallback(function (int $idShop, string $operationId, string $runId, string $attemptId, array $contexts, int $total): void {
-            $this->operations[$operationId] = [
-                'operation_id' => $operationId, 'id_shop' => $idShop, 'run_id' => $runId, 'attempt_id' => $attemptId,
-                'pricing_contexts' => $contexts, 'total_products' => $total, 'status' => 'in_progress',
-                'products' => 0, 'last_id' => 0, 'bytes' => 0, 'is_written' => 0, 'failures' => 0, 'message' => null,
+        $repository->method('findInProgress')->willReturnCallback(function (): ?string {
+            return array_search('in_progress', array_column($this->exports, 'status', 'export_id'), true) ?: null;
+        });
+        $repository->method('create')->willReturnCallback(function (int $idShop, string $exportId, array $contexts, int $total): void {
+            $this->exports[$exportId] = [
+                'export_id' => $exportId, 'id_shop' => $idShop, 'pricing_contexts' => $contexts, 'total_products' => $total,
+                'status' => 'in_progress', 'products' => 0, 'last_id' => 0, 'bytes' => 0, 'is_written' => 0, 'message' => null,
             ];
         });
-        $repository->method('replaceOthers')->willReturnCallback(function (int $idShop, string $operationId): void {
-            foreach ($this->operations as $id => $operation) {
-                if ($id !== $operationId && $operation['id_shop'] === $idShop && $operation['status'] === 'in_progress') {
-                    $this->operations[$id]['status'] = 'failed';
-                }
-            }
-        });
-        $repository->method('save')->willReturnCallback(function (string $operationId, array $fields): bool {
-            if ($this->operations[$operationId]['status'] === 'in_progress') {
-                $this->operations[$operationId] = $fields + $this->operations[$operationId];
+        $repository->method('save')->willReturnCallback(function (string $exportId, array $fields): bool {
+            if ($this->exports[$exportId]['status'] === 'in_progress') {
+                $this->exports[$exportId] = $fields + $this->exports[$exportId];
             }
 
-            return $this->operations[$operationId]['status'] === 'in_progress';
+            return $this->exports[$exportId]['status'] === 'in_progress';
         });
 
         return $repository;

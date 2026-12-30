@@ -33,15 +33,13 @@ use Dialog\AskDialog\Traits\JsonResponseTrait;
 /**
  * Class AskDialogProductsexportModuleFrontController
  *
- * Starts the product bulk of an attempt, or takes it further:
- * POST productsexport {"runId", "attemptId", "pricingContexts": [{"shopId": 1, "country": "FR"}]}
+ * Starts a product bulk, or takes it further:
+ * POST productsexport {"exportId", "pricingContexts": [{"shopId": 1, "country": "FR"}]}
  */
 class AskDialogProductsexportModuleFrontController extends ModuleFrontController
 {
     use ApiKeyAuthTrait;
     use JsonResponseTrait;
-
-    private const UUID = '/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD';
 
     public function __construct()
     {
@@ -64,10 +62,9 @@ class AskDialogProductsexportModuleFrontController extends ModuleFrontController
         }
 
         $request = json_decode((string) file_get_contents('php://input'), true);
-        $runId = $request['runId'] ?? null;
-        $attemptId = $request['attemptId'] ?? null;
-        if (!$this->isUuid($runId) || !$this->isUuid($attemptId)) {
-            $this->sendJsonResponse(['error' => 'runId and attemptId must be UUIDs'], 400);
+        $exportId = $request['exportId'] ?? null;
+        if (!ProductBulkExport::isExportId($exportId)) {
+            $this->sendJsonResponse(['error' => 'exportId must be a lower-case UUID'], 400);
         }
         try {
             $pricingContexts = PricingContexts::fromList($request['pricingContexts'] ?? null);
@@ -76,24 +73,17 @@ class AskDialogProductsexportModuleFrontController extends ModuleFrontController
         }
 
         try {
-            $operation = (new ProductBulkExport())->run(
+            list($status, $answer) = (new ProductBulkExport())->run(
                 (int) $this->context->shop->id,
                 NativeProductReader::shopScope(),
-                $runId,
-                $attemptId,
+                $exportId,
                 $pricingContexts
             );
         } catch (Throwable $e) {
-            Logger::log('[AskDialog] Product bulk: run ' . $runId . ' failed - ' . $e->getMessage(), 3);
+            Logger::log('[AskDialog] Product bulk ' . $exportId . ': ' . $e->getMessage(), 3);
             $this->sendJsonResponse(['error' => 'The product export could not run'], 500);
         }
 
-        $this->sendJsonResponse($operation);
-    }
-
-    /** @param mixed $value */
-    private function isUuid($value): bool
-    {
-        return is_string($value) && preg_match(self::UUID, $value) === 1;
+        $this->sendJsonResponse($answer, $status);
     }
 }
