@@ -106,3 +106,25 @@ ranks repeated references within an organization and processing window.
 uses a session ID to classify browser checkouts. A PHP payload with a cookie
 session can also meet that condition. Inspect actual rows before attributing
 revenue or inferring missing orders from raw send counts.
+
+## Shared loader replay · DEC-6072
+
+Run from the module root, with local browser bundles. Install jsdom in a
+temporary folder or reuse a folder with jsdom available. The shop, UI mounts
+and collector are simulated. No live page or external script is loaded.
+
+```sh
+sample=$(mktemp -d)
+npm install --prefix "$sample" --ignore-scripts jsdom@30.1.3
+cp tests/qa/prestashop-loader.mjs "$sample/"
+node "$sample/prestashop-loader.mjs" /path/to/dialog.js /path/to/tracker.js
+```
+
+On 30 December 2026 the four pairings of dialog-ecom loaders `7ba84bccdf` and
+`0b0c7ba9ca` with dialog-components tracker `b6e10c5` and tracker 0.6.2 passed.
+The module ran before and after the loader, with Search enabled and disabled.
+Combination 2 changed twice in succession to 3 then 4. A replacement slot
+supplied 5 without an event ID, then 0 cleared the selection. One block
+remained mounted in the current slot. The assistant kept French, Canada and
+the shop's EUR to CAD rate. Search suggestions received the PrestaShop cart
+adapter once when enabled. No browser consent was supplied in this check.
