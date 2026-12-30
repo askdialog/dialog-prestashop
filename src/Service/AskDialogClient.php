@@ -42,6 +42,9 @@ class AskDialogClient
     private const VALIDATE_DOMAIN_PATH = '/prestashop/validate-domain';
     private const CATALOG_UPLOAD_URL_PATH = '/prestashop/catalog-upload-url';
 
+    /** Longest upload of the product bulk; its form is valid for an hour */
+    public const PRODUCTS_UPLOAD_SECONDS = 1800;
+
     /**
      * @var HttpTransport HTTP transport (Symfony HttpClient or cURL)
      */
@@ -176,5 +179,39 @@ class AskDialogClient
         Logger::info('[AskDialog] AskDialogClient::uploadFileToS3: Upload complete, status=' . $response->getStatusCode());
 
         return $response;
+    }
+
+    /**
+     * Requests the form to upload a product bulk with, under `productsUploadUrl` in the answer
+     *
+     * @throws HttpTransportException
+     */
+    public function requestProductsUploadForm(string $exportId): HttpResponse
+    {
+        return $this->httpClient->postJson(self::CATALOG_UPLOAD_URL_PATH, ['fileType' => 'catalog', 'exportId' => $exportId]);
+    }
+
+    /**
+     * Uploads the product bulk, read from the disk as it goes: it can be larger than the memory limit
+     *
+     * @param array<string, string> $fields signed fields of the form
+     *
+     * @throws HttpTransportException
+     */
+    public function uploadProducts(string $url, array $fields, string $path): HttpResponse
+    {
+        $transport = new HttpTransport([
+            'timeout' => 30,
+            'max_duration' => self::PRODUCTS_UPLOAD_SECONDS,
+            'stream_files' => true,
+        ]);
+
+        return $transport->postMultipart(
+            $url,
+            ['Content-Type' => 'application/gzip'] + $fields,
+            $path,
+            'products.jsonl.gz',
+            'application/gzip'
+        );
     }
 }

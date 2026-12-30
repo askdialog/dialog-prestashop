@@ -47,9 +47,10 @@ class AskDialogShoppersModuleFrontController extends ModuleFrontController
 
     /**
      * What the module serves outside this controller, listed with its actions: `handoff` is
-     * the cart handoff controller, which Dialog checks before signing links for this store
+     * the cart handoff controller, which Dialog checks before signing links for this store;
+     * `productsexport` is the product bulk, which it checks before asking for one
      */
-    private const OTHER_CAPABILITIES = ['handoff'];
+    private const OTHER_CAPABILITIES = ['handoff', 'productsexport'];
 
     private const DEFAULT_LIMIT = 100;
 

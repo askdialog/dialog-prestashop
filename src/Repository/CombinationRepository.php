@@ -238,6 +238,21 @@ class CombinationRepository extends AbstractRepository
     }
 
     /**
+     * @param int[] $productIds
+     *
+     * @return array<int, int> id_product => number of combinations, products without any left out
+     */
+    public function countByProductIds(array $productIds): array
+    {
+        $rows = $this->selectRows('SELECT id_product, COUNT(*) AS total
+                FROM ' . $this->getPrefix() . 'product_attribute
+                WHERE id_product IN (' . $this->escapeIds($productIds) . ')
+                GROUP BY id_product');
+
+        return array_map('intval', array_column($rows, 'total', 'id_product'));
+    }
+
+    /**
      * Native combination rows, in id order. Every column is read, since `mpn` only exists from
      * PrestaShop 1.7.7.
      *

@@ -44,9 +44,7 @@ trait JsonResponseTrait
      */
     protected function sendJsonResponse($data, $statusCode = 200)
     {
-        http_response_code($statusCode);
-        header('Content-Type: application/json');
-        echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $this->writeJson($data, $statusCode);
         exit;
     }
 
@@ -61,9 +59,7 @@ trait JsonResponseTrait
      */
     protected function sendJsonResponseAsync($data, $statusCode = 200)
     {
-        http_response_code($statusCode);
-        header('Content-Type: application/json');
-        echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $this->writeJson($data, $statusCode);
 
         // Flush output buffers to send response immediately
         if (ob_get_level() > 0) {
@@ -76,6 +72,26 @@ trait JsonResponseTrait
         if (function_exists('fastcgi_finish_request')) {
             fastcgi_finish_request();
         }
+    }
+
+    /**
+     * Writes the response; data that JSON cannot hold answers 500, never an empty body. A broken
+     * UTF-8 character, as an old import leaves in a description, is replaced by U+FFFD.
+     *
+     * @param array $data Response data
+     * @param int $statusCode HTTP status code
+     */
+    private function writeJson($data, $statusCode)
+    {
+        $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json === false) {
+            $statusCode = 500;
+            $json = '{"error":"The response could not be encoded"}';
+        }
+
+        http_response_code($statusCode);
+        header('Content-Type: application/json');
+        echo $json;
     }
 
     /**

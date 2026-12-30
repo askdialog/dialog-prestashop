@@ -45,6 +45,12 @@ use Dialog\AskDialog\Repository\TagRepository;
  */
 class NativeProductReader
 {
+    /**
+     * Combinations read at once, counted in each shop: about 20 MB, where 25 products of 800
+     * combinations take more than the usual 128 MB
+     */
+    private const COMBINATIONS_PER_READ = 4000;
+
     private $productRepository;
     private $combinationRepository;
     private $imageRepository;
@@ -83,7 +89,9 @@ class NativeProductReader
     }
 
     /**
-     * Ids of the next products of the shops, active or not
+     * Ids of the next products of the shops, active or not: `$limit` of them, or fewer when their
+     * combinations are too many to be read at once. A product is never split: one that passes the
+     * bound alone is read alone.
      *
      * @param int[] $shopIds
      *
@@ -91,7 +99,21 @@ class NativeProductReader
      */
     public function nextIds(array $shopIds, int $afterId, int $limit): array
     {
-        return $this->productRepository->findIdsAfter($shopIds, $afterId, $limit);
+        $ids = $this->productRepository->findIdsAfter($shopIds, $afterId, $limit);
+        if (count($ids) < 2) {
+            return $ids;
+        }
+
+        $combinations = $this->combinationRepository->countByProductIds($ids);
+        $read = 0;
+        foreach ($ids as $index => $id) {
+            $read += ($combinations[$id] ?? 0) * count($shopIds);
+            if ($read > self::COMBINATIONS_PER_READ && $index > 0) {
+                return array_slice($ids, 0, $index);
+            }
+        }
+
+        return $ids;
     }
 
     /**
