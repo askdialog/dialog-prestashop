@@ -110,7 +110,11 @@ class ProductBulkExport
         } finally {
             $turn->release();
         }
-        if ($export['pricing_contexts'] !== $pricingContexts) {
+        // The same pairs, whatever their order
+        $pairs = function (array $contexts): array {
+            return array_fill_keys(array_map('json_encode', $contexts), true);
+        };
+        if ($pairs($export['pricing_contexts']) != $pairs($pricingContexts)) {
             return [400, ['error' => 'This export was started with other pricingContexts']];
         }
         if ($export['status'] !== ProductBulkRepository::STATUS_IN_PROGRESS) {
@@ -147,6 +151,7 @@ class ProductBulkExport
         if ($lock !== null) {
             $lock->release();
         }
+        $this->repository->createMissingTable();
         $export = $this->repository->find($idShop, $exportId);
 
         return $export === null ? null : $this->answer($export, $lock === null);
@@ -160,11 +165,12 @@ class ProductBulkExport
      */
     public function cancel(int $idShop, string $exportId): ?array
     {
+        $this->repository->createMissingTable();
         $export = $this->repository->find($idShop, $exportId);
         if ($export === null) {
             return null;
         }
-        $this->repository->save($exportId, ['status' => ProductBulkRepository::STATUS_CANCELED, 'message' => null]);
+        $this->repository->save($export, ['status' => ProductBulkRepository::STATUS_CANCELED, 'message' => null]);
         $export = $this->get($idShop, $exportId);
         if ($export['status'] === ProductBulkRepository::STATUS_CANCELED) {
             $this->deleteFile($this->filePath($export));
@@ -182,7 +188,7 @@ class ProductBulkExport
             $this->allowSeconds(self::WRITING_TIME_LIMIT);
             PathHelper::cleanTmpFiles();
 
-            if (!$this->repository->save($export['export_id'], ['message' => null]) || !$this->hasEveryContext($export, $shopIds)) {
+            if (!$this->repository->save($export, ['message' => null]) || !$this->hasEveryContext($export, $shopIds)) {
                 return;
             }
             if (!$export['is_written'] && !$this->write($export, $shopIds, $startedAt)) {
@@ -194,7 +200,7 @@ class ProductBulkExport
         } catch (\Throwable $e) {
             // Its text can hold a path of the server or a query: it stays in the shop
             Logger::log('[AskDialog] Product bulk ' . $export['export_id'] . ': ' . $e->getMessage(), 3);
-            $this->repository->save($export['export_id'], ['message' => 'The last call ended on an error, see the logs of the module']);
+            $this->repository->save($export, ['message' => 'The last call ended on an error, see the logs of the module']);
         }
     }
 
@@ -236,7 +242,7 @@ class ProductBulkExport
                     return $this->fail($export, 'The file is over the 500 MB Dialog accepts');
                 }
 
-                return $this->hasEveryContext($export, $shopIds) && $this->repository->save($export['export_id'], [
+                return $this->hasEveryContext($export, $shopIds) && $this->repository->save($export, [
                     'products' => $export['products'] + $progress['productsWritten'],
                     'last_id' => $progress['lastId'],
                     'bytes' => $progress['bytes'],
@@ -244,7 +250,7 @@ class ProductBulkExport
             }
         );
 
-        return $progress['isComplete'] && $this->repository->save($export['export_id'], ['is_written' => 1]);
+        return $progress['isComplete'] && $this->repository->save($export, ['is_written' => 1]);
     }
 
     /**
@@ -270,7 +276,7 @@ class ProductBulkExport
         }
 
         $form = json_decode($response->getContent(), true)['productsUploadUrl'] ?? null;
-        $isInProgress = $this->repository->save($export['export_id'], [
+        $isInProgress = $this->repository->save($export, [
             'message' => isset($form['url'], $form['fields']) ? null : 'Dialog gave no upload form: HTTP ' . $response->getStatusCode(),
         ]);
         if (!$isInProgress || !isset($form['url'], $form['fields'])) {
@@ -282,7 +288,7 @@ class ProductBulkExport
         } finally {
             $this->repository->reconnect();
         }
-        $this->repository->save($export['export_id'], $status >= 200 && $status <= 299
+        $this->repository->save($export, $status >= 200 && $status <= 299
             ? ['status' => ProductBulkRepository::STATUS_SUCCESS]
             : ['message' => 'S3 answered HTTP ' . $status . ' to the upload']);
     }
@@ -290,7 +296,7 @@ class ProductBulkExport
     /** @return bool always false, for the callers that stop there */
     private function fail(array $export, string $message): bool
     {
-        $this->repository->save($export['export_id'], ['status' => ProductBulkRepository::STATUS_FAILED, 'message' => $message]);
+        $this->repository->save($export, ['status' => ProductBulkRepository::STATUS_FAILED, 'message' => $message]);
 
         return false;
     }

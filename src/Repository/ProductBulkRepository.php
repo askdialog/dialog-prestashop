@@ -59,7 +59,7 @@ class ProductBulkRepository extends AbstractRepository
             `message` text DEFAULT NULL,
             `date_add` datetime NOT NULL,
             `date_upd` datetime NOT NULL,
-            PRIMARY KEY (`export_id`),
+            PRIMARY KEY (`id_shop`, `export_id`),
             KEY `idx_shop_status` (`id_shop`, `status`)
         ) ENGINE=' . _MYSQL_ENGINE_ . ' DEFAULT CHARSET=utf8mb4;';
     }
@@ -118,17 +118,18 @@ class ProductBulkRepository extends AbstractRepository
     /**
      * Changes an export in progress; does nothing to one that ended
      *
+     * @param array<string, mixed> $export row the export was read from
      * @param array<string, int|string|null> $fields column => value
      *
      * @return bool whether the export is still in progress
      */
-    public function save(string $exportId, array $fields): bool
+    public function save(array $export, array $fields): bool
     {
         $assignments = ['`date_upd` = \'' . date('Y-m-d H:i:s') . '\''];
         foreach ($fields as $column => $value) {
             $assignments[] = '`' . $column . '` = ' . ($value === null ? 'NULL' : (is_int($value) ? $value : '\'' . pSQL($value, true) . '\''));
         }
-        $inProgress = '`export_id` = \'' . pSQL($exportId) . '\' AND `status` = \'' . self::STATUS_IN_PROGRESS . '\'';
+        $inProgress = '`export_id` = \'' . pSQL($export['export_id']) . '\' AND `id_shop` = ' . (int) $export['id_shop'] . ' AND `status` = \'' . self::STATUS_IN_PROGRESS . '\'';
         $this->write('UPDATE `' . $this->getPrefix() . self::TABLE . '` SET ' . implode(', ', $assignments) . ' WHERE ' . $inProgress);
 
         // The number of changed rows would be 0 for an update that writes the same values

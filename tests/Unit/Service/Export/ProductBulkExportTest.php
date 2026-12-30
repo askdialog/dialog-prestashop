@@ -203,6 +203,8 @@ class ProductBulkExportTest extends TestCase
         $this->post();
 
         $this->assertSame(400, $this->export()->run(1, [1], self::ID, [['shopId' => 1, 'country' => 'FR']])[0]);
+        $sameInAnotherOrder = [['shopId' => 1, 'country' => 'BE'], ['shopId' => 1, 'country' => 'FR']];
+        $this->assertSame(200, $this->export()->run(1, [1], self::ID, $sameInAnotherOrder)[0]);
     }
 
     public function testUploadsAgainAfterARefusalOfDialogOrS3()
@@ -334,7 +336,8 @@ class ProductBulkExportTest extends TestCase
                 'status' => 'in_progress', 'products' => 0, 'last_id' => 0, 'bytes' => 0, 'is_written' => 0, 'message' => null,
             ];
         });
-        $repository->method('save')->willReturnCallback(function (string $exportId, array $fields): bool {
+        $repository->method('save')->willReturnCallback(function (array $export, array $fields): bool {
+            $exportId = $export['export_id'];
             if ($this->exports[$exportId]['status'] === 'in_progress') {
                 $this->exports[$exportId] = $fields + $this->exports[$exportId];
             }
