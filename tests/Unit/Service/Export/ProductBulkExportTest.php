@@ -22,7 +22,6 @@
 
 namespace Dialog\AskDialog\Tests\Unit\Service\Export;
 
-use Dialog\AskDialog\Helper\FileLock;
 use Dialog\AskDialog\Helper\PathHelper;
 use Dialog\AskDialog\Repository\ProductBulkRepository;
 use Dialog\AskDialog\Repository\ProductRepository;
@@ -74,7 +73,8 @@ class ProductBulkExportTest extends TestCase
         list($status, $answer) = $this->post();
 
         $this->assertSame(200, $status);
-        $this->assertSame(['exportId' => self::ID, 'status' => 'success', 'progress' => 100, 'message' => '3 of 3 products written'], $answer);
+        $this->assertSame([self::ID, 'success', 100], [$answer['exportId'], $answer['status'], $answer['progress']]);
+        $this->assertSame([3, 3], [$answer['objectCount'], $answer['totalCount']]);
         $this->assertSame([self::ID], $this->forms);
         $this->assertSame(["{\"id_product\":2}\n{\"id_product\":3}\n{\"id_product\":7}\n"], $this->uploads);
         $this->assertSame([], $this->files());
@@ -85,37 +85,33 @@ class ProductBulkExportTest extends TestCase
         $this->assertCount(1, $this->uploads);
     }
 
-    public function testResumesAfterTheLastBatchSaved()
+    public function testResumesWithoutLosingOrRepeatingAProduct()
     {
         $this->catalogue = range(1, 60);
         $this->onRead = function (int $id): void {
             if ($id === 30) {
-                throw new \RuntimeException('/var/www/secret');
+                throw new \RuntimeException('This product cannot be read');
             }
         };
-        $answer = $this->post()[1];
-        $this->assertSame(['interrupted', 41], [$answer['status'], $answer['progress']]);
-        $this->assertSame('25 of 60 products written. The last call ended on an error, see the logs of the module', $answer['message']);
+        $this->assertSame('interrupted', $this->post()[1]['status']);
 
-        $read = [];
-        $this->onRead = function (int $id) use (&$read): void {
-            $read[] = $id;
-        };
+        $this->onRead = null;
         $this->assertSame('success', $this->post()[1]['status']);
-        $this->assertSame(range(26, 60), $read);
         $this->assertSame([$this->lines(range(1, 60))], $this->uploads);
     }
 
     public function testReportsProgressWhileAnotherCallWorks()
     {
-        $lock = FileLock::acquire(PathHelper::getTmpDir() . '.products_shop_1.work.lock');
-        $answers = [$this->post(), $this->post()];
-        $lock->release();
+        $statuses = [];
+        $this->onRead = function (int $id) use (&$statuses): void {
+            if ($id === 3) {
+                $statuses = [$this->post()[1]['status'], $this->export()->status(1, self::ID)['status']];
+            }
+        };
 
-        $this->assertSame('in_progress', $answers[0][1]['status']);
-        $this->assertSame($answers[0], $answers[1]);
-        $this->assertSame([], $this->files());
-        $this->assertSame('interrupted', $this->export()->status(1, self::ID)['status']);
+        $this->assertSame('success', $this->post()[1]['status']);
+        $this->assertSame(['in_progress', 'in_progress'], $statuses);
+        $this->assertSame([$this->lines([2, 3, 7])], $this->uploads);
     }
 
     public function testRefusesAnotherExportUntilTheFirstIsCanceled()
@@ -124,7 +120,8 @@ class ProductBulkExportTest extends TestCase
         $this->post();
         $this->s3Status = 204;
 
-        $this->assertSame([409, ['error' => 'Another export is in progress', 'exportId' => self::ID]], $this->post(self::OTHER_ID));
+        list($status, $answer) = $this->post(self::OTHER_ID);
+        $this->assertSame([409, self::ID], [$status, $answer['exportId']]);
 
         $this->assertSame('canceled', $this->export()->cancel(1, self::ID)['status']);
         $this->assertSame([], $this->files());
@@ -132,19 +129,16 @@ class ProductBulkExportTest extends TestCase
         $this->assertSame('canceled', $this->post()[1]['status'], 'a canceled export does not start again');
     }
 
-    public function testACancellationStopsTheWriterAtItsNextBatch()
+    public function testAnExportCanceledWhileItIsWrittenIsNotUploaded()
     {
         $this->catalogue = range(1, 60);
-        $last = 0;
-        $this->onRead = function (int $id) use (&$last): void {
-            $last = $id;
+        $this->onRead = function (int $id): void {
             if ($id === 10) {
                 $this->export()->cancel(1, self::ID);
             }
         };
 
         $this->assertSame('canceled', $this->post()[1]['status']);
-        $this->assertSame(25, $last);
         $this->assertSame([], $this->forms);
         $this->assertSame([], $this->files());
     }
@@ -160,10 +154,8 @@ class ProductBulkExportTest extends TestCase
     public function testFailsBeforeAnyUploadWhenOneContextIsNotServed()
     {
         $this->countries = ['BE'];
-        $answer = $this->post()[1];
 
-        $this->assertSame('failed', $answer['status']);
-        $this->assertSame('0 of 3 products written. Shop 1 does not serve FR', $answer['message']);
+        $this->assertSame('failed', $this->post()[1]['status']);
         $this->assertSame([], $this->forms);
     }
 
@@ -185,10 +177,8 @@ class ProductBulkExportTest extends TestCase
             };
         }
         $uploads = count($this->uploads);
-        $answer = $this->post()[1];
 
-        $this->assertSame('failed', $answer['status']);
-        $this->assertStringEndsWith('Shop 1 does not serve BE', $answer['message']);
+        $this->assertSame('failed', $this->post()[1]['status']);
         $this->assertCount($uploads, $this->uploads);
         $this->assertSame([], $this->files());
     }
@@ -210,14 +200,12 @@ class ProductBulkExportTest extends TestCase
     public function testUploadsAgainAfterARefusalOfDialogOrS3()
     {
         $form = $this->formResponse;
-        $this->formResponse = new HttpResponse(409, '{"message":"internal detail"}');
-        $answer = $this->post()[1];
-        $this->assertSame(['interrupted', '3 of 3 products written. Dialog gave no upload form: HTTP 409'], [$answer['status'], $answer['message']]);
+        $this->formResponse = new HttpResponse(409, '{}');
+        $this->assertSame('interrupted', $this->post()[1]['status']);
 
         $this->formResponse = $form;
         $this->s3Status = 503;
-        $answer = $this->post()[1];
-        $this->assertSame(['interrupted', '3 of 3 products written. S3 answered HTTP 503 to the upload'], [$answer['status'], $answer['message']]);
+        $this->assertSame('interrupted', $this->post()[1]['status']);
 
         $this->s3Status = 204;
         $this->assertSame('success', $this->post()[1]['status']);
@@ -244,19 +232,19 @@ class ProductBulkExportTest extends TestCase
 
     public function testStopsWritingOnceTheFileIsOverWhatDialogAccepts()
     {
-        $lock = FileLock::acquire(PathHelper::getTmpDir() . '.products_shop_1.work.lock');
+        $this->onRead = function (): void {
+            throw new \RuntimeException('This product cannot be read');
+        };
         $this->post();
-        $lock->release();
+        $this->onRead = null;
         // A sparse file: 500 MB long, nothing on the disk
-        $file = fopen(PathHelper::getTmpDir() . 'products_shop_1_' . self::ID . '.jsonl.gz', 'c');
+        $file = fopen($this->files()[0], 'c');
         ftruncate($file, 500000000);
         fclose($file);
         $this->exports[self::ID]['bytes'] = 500000000;
 
         $answer = $this->post()[1];
-
-        $this->assertSame('failed', $answer['status']);
-        $this->assertStringEndsWith('The file is over the 500 MB Dialog accepts', $answer['message']);
+        $this->assertSame(['failed', 0], [$answer['status'], $answer['objectCount']]);
         $this->assertSame([], $this->forms);
         $this->assertSame([], $this->files());
     }

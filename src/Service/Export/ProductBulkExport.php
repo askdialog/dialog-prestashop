@@ -328,7 +328,8 @@ class ProductBulkExport
             'progress' => $status === ProductBulkRepository::STATUS_SUCCESS
                 ? 100
                 : min(99, (int) (100 * $export['products'] / max(1, $export['total_products']))),
-            // The count is what tells Dialog whether a call moved a large catalogue
+            'objectCount' => $export['products'],
+            'totalCount' => $export['total_products'],
             'message' => $export['products'] . ' of ' . $export['total_products'] . ' products written'
                 . ($export['message'] === null ? '' : '. ' . $export['message']),
         ];
