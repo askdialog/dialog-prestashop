@@ -137,3 +137,25 @@ interactions. Only the run with two GTM confirmations produced two additional
 `hasError`), a decrease and a UI refresh contributed none. The module queued
 only config commands. The same counts held when the Tracking only template
 (`469d9c1`) generated the GTM commands in a separate offline replay.
+
+### PHP comparison
+
+For the same ten revisions plus `2db0329`, replace the three PHP calls
+in the offline replay with this loop. Each run has an independent PHP
+shutdown to flush the batch.
+
+```sh
+for cookie in "" --cookie; do
+  for rebuild in "" --rebuild; do
+    php /fixtures/prestashop-tracking.php $cookie $rebuild
+    php /fixtures/prestashop-tracking.php $cookie $rebuild --no-confirmation
+  done
+done
+```
+
+All 88 runs matched the original paths, identities and event sequences.
+Skipping the confirmation render yielded zero checkouts, even with a cookie.
+Two renders still yielded two raw checkouts for QA-1. Replaying a rebuild
+still increased the add count from three to five. These repeats predate the
+shared loader. An add can still reach PHP before a later shop rejection.
+The offline replay cannot establish which hooks fire on a merchant's shop.
