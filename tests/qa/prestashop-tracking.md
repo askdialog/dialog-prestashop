@@ -106,3 +106,56 @@ ranks repeated references within an organization and processing window.
 uses a session ID to classify browser checkouts. A PHP payload with a cookie
 session can also meet that condition. Inspect actual rows before attributing
 revenue or inferring missing orders from raw send counts.
+
+## Shared loader replay · DEC-6072
+
+Run from the module root, with local browser bundles. Install jsdom in a
+temporary folder or reuse a folder with jsdom available. The shop, UI mounts
+and collector are simulated. No live page or external script is loaded.
+
+```sh
+sample=$(mktemp -d)
+npm install --prefix "$sample" --ignore-scripts jsdom@30.1.3
+cp tests/qa/prestashop-loader.mjs "$sample/"
+node "$sample/prestashop-loader.mjs" /path/to/dialog.js /path/to/tracker.js
+```
+
+On 30 December 2026 the four pairings of dialog-ecom loaders `7ba84bccdf` and
+`0b0c7ba9ca` with dialog-components tracker `b6e10c5` and tracker 0.6.2 passed.
+The module ran before and after the loader, with Search enabled and disabled.
+Combination 2 changed twice in succession to 3 then 4. A replacement slot
+supplied 5 without an event ID, then 0 cleared the selection. One block
+remained mounted in the current slot. The assistant kept French, Canada and
+the shop's EUR to CAD rate. Search suggestions received the PrestaShop cart
+adapter once when enabled. No browser consent was supplied in this check.
+
+The cart replay supplies the browser inputs explicitly. Without an analytics
+decision, or with a GTM denial, the collector received no envelopes. With an
+explicit grant it received one page view and two widget `dialog_add_to_cart`
+interactions. Only the run with two GTM confirmations produced two additional
+`add_to_cart` envelopes with distinct IDs. A failed add (HTTP success with
+`hasError`), a decrease and a UI refresh contributed none. The module queued
+only config commands. The same counts held when the Tracking only template
+(`469d9c1`) generated the GTM commands in a separate offline replay.
+
+### PHP comparison
+
+For the same ten revisions plus `2db0329`, replace the three PHP calls
+in the offline replay with this loop. Each run has an independent PHP
+shutdown to flush the batch.
+
+```sh
+for cookie in "" --cookie; do
+  for rebuild in "" --rebuild; do
+    php /fixtures/prestashop-tracking.php $cookie $rebuild
+    php /fixtures/prestashop-tracking.php $cookie $rebuild --no-confirmation
+  done
+done
+```
+
+All 88 runs matched the original paths, identities and event sequences.
+Skipping the confirmation render yielded zero checkouts, even with a cookie.
+Two renders still yielded two raw checkouts for QA-1. Replaying a rebuild
+still increased the add count from three to five. These repeats predate the
+shared loader. An add can still reach PHP before a later shop rejection.
+The offline replay cannot establish which hooks fire on a merchant's shop.

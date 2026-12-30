@@ -125,6 +125,10 @@ if (in_array('--rebuild', $argv, true)) {
     $change(22, 1, 'up');
 }
 
+if (in_array('--no-confirmation', $argv, true)) {
+    return;
+}
+
 $order = new class {
     public $id_customer = 42;
     public $id_currency = 0;
