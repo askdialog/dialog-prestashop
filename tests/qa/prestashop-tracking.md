@@ -128,3 +128,12 @@ supplied 5 without an event ID, then 0 cleared the selection. One block
 remained mounted in the current slot. The assistant kept French, Canada and
 the shop's EUR to CAD rate. Search suggestions received the PrestaShop cart
 adapter once when enabled. No browser consent was supplied in this check.
+
+The cart replay supplies the browser inputs explicitly. Without an analytics
+decision, or with a GTM denial, the collector received no envelopes. With an
+explicit grant it received one page view and two widget `dialog_add_to_cart`
+interactions. Only the run with two GTM confirmations produced two additional
+`add_to_cart` envelopes with distinct IDs. A failed add (HTTP success with
+`hasError`), a decrease and a UI refresh contributed none. The module queued
+only config commands. The same counts held when the Tracking only template
+(`469d9c1`) generated the GTM commands in a separate offline replay.

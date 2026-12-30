@@ -119,3 +119,60 @@ for (const enableSearch of [false, true]) {
         console.log('Context OK', { enableSearch, loaderFirst });
     }
 }
+
+async function checkCart(withGtm, granted) {
+    const { window, events } = storefront(false);
+    const refreshes = [];
+    const requests = [];
+    window.jQuery = { ajax(options) { requests.push(options); } };
+    Object.assign(window.prestashop, {
+        urls: { pages: { cart: '/cart' } },
+        emit(name, payload) {
+            assert.equal(name, 'updateCart');
+            refreshes.push(payload);
+        },
+    });
+    try {
+        window.eval(layer);
+        window.eval(read('views/js/cart-integration.js'));
+        window.eval(loader);
+        await setImmediate();
+        const queue = window.dialogDataLayer;
+        assert.ok(queue.every(([action]) => action === 'config' || action === 'init'));
+        // Explicit fixture inputs from the banner, widget and GTM, independent of cart UI notifications.
+        if (withGtm) queue.push(['init', { apiKey, source: 'gtm' }]);
+        if (granted || withGtm) queue.push(['consent', granted]);
+        for (let i = 0; i < 2; i++) {
+            window.askDialogAddToCart(11, 2, 1);
+            const request = requests.shift();
+            assert.equal(request.type, 'POST');
+            assert.equal(request.data.id_product, 11);
+            assert.equal(request.data.id_product_attribute, 2);
+            request.success('{"success":true}');
+            queue.push(['event', 'dialog_add_to_cart', { productId: '11' }, 'widget']);
+            if (withGtm) {
+                queue.push(['event', 'add_to_cart', { items: [{ item_id: '11', quantity: 1 }] }, 'gtm']);
+            }
+        }
+        assert.equal(refreshes.length, 2);
+        window.askDialogAddToCart(11, 2, 1);
+        requests.shift().success('{"hasError":true}');
+        assert.equal(requests.length, 0);
+        window.prestashop.emit('updateCart', { reason: { action: 'decrease' } });
+        window.prestashop.emit('updateCart', { reason: { action: 'refresh' } });
+        assert.ok(window.dialogLayer.every(([name]) => name === 'config'));
+        if (granted) await window.__dialogTracker.api.identifiers();
+        window.dispatchEvent(new window.Event('pagehide'));
+        const actions = events.map(event => event.source + '/' + event.type.split('.').at(-1));
+        const add = withGtm ? ['widget/dialog_add_to_cart', 'gtm/add_to_cart'] : ['widget/dialog_add_to_cart'];
+        assert.deepEqual(actions, granted ? ['gtm/page_view', ...add, ...add] : []);
+        assert.equal(new Set(events.map(event => event.id)).size, events.length);
+    } finally {
+        window.close();
+    }
+}
+
+for (const [withGtm, granted] of [[false, false], [false, true], [true, false], [true, true]]) {
+    await checkCart(withGtm, granted);
+    console.log('Cart OK', { withGtm, granted });
+}
